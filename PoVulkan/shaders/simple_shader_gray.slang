@@ -40,7 +40,7 @@ uniform Sampler2D texSampler;
 [shader("fragment")]
 float4 main(VOut input) : SV_TARGET
 {
-    float4 outColor = float4(0.0, 0.0, 0.00, 1.0);
-    outColor.xyz = length(input.fragColor * texSampler.Sample(input.fragTexCoord).rgb * 0.315);
+    float4 outColor = float4(0.0, 0.0, 0.00, 1.00);
+    outColor.xyz = length(input.fragColor * texSampler.Sample(input.fragTexCoord).rgb * 1.0);
 	return outColor;
 }

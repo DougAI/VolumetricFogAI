@@ -53,7 +53,7 @@ SPoTextureState NPoTextureBehavior::init(SPoTextureResources &outResources, SPoT
     state.mDevice = device;
 
     stbi_uc *pPixels = stbi_load(settings.mPath.c_str(), &state.mWidth, &state.mHeight, &state.mChannels, STBI_rgb_alpha);
-    state.mImageSize = state.mHeight * state.mHeight * 4;
+    state.mImageSize = state.mWidth * state.mHeight * 4;
 
     if (pPixels == nullptr)
     {

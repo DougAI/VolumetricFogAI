@@ -43,10 +43,17 @@ namespace NPoMeshPrivate
 					attrib.vertices[3 * index.vertex_index + 1],
 					attrib.vertices[3 * index.vertex_index + 2]
 				};
-				vertex.texCoord = {
-					attrib.texcoords[2 * index.texcoord_index + 0],
-					1.0 - attrib.texcoords[2 * index.texcoord_index + 1]
-				};
+				if (index.texcoord_index >= 0)
+				{
+					vertex.texCoord = {
+						attrib.texcoords[2 * index.texcoord_index + 0],
+						1.0 - attrib.texcoords[2 * index.texcoord_index + 1]
+					};
+				}
+				else
+				{
+					vertex.texCoord = {0.0, 0.0};
+				}
 				vertex.color = { 1.0f, 1.0f, 1.0f };
 
 				if (uniqueVertices.count(vertex) == 0)
@@ -175,12 +182,17 @@ bool NPoMeshBehavior::refresh_mesh_asset(SPoMeshCollectionResources &inOutResour
 	std::filesystem::path meshFilePath = meshPath;
 	int meshIndex = get_index_of_mesh(inOutState.mPaths, meshPath);
 	bool const isExistingMesh = meshIndex >= 0;
-	if (!std::filesystem::exists(meshFilePath))
+	std::error_code code;
+	if (!std::filesystem::exists(meshFilePath, code) || code.value() != 0)
 	{
 		return false;
 	}
-	std::filesystem::file_time_type latestWriteTime = std::filesystem::last_write_time(meshFilePath);
-	if (isExistingMesh && inOutState.mUpdateInfo[meshIndex].mTime == latestWriteTime)
+	std::filesystem::file_time_type latestWriteTime = std::filesystem::last_write_time(meshFilePath, code);
+	if ((isExistingMesh && inOutState.mUpdateInfo[meshIndex].mTime == latestWriteTime) || code.value() != 0)
+	{
+		return false; // no refresh necessary
+	}
+	if (isExistingMesh)
 	{
 		// do any prep for reloading a mesh
 	}

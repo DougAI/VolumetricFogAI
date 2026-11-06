@@ -39,7 +39,7 @@ namespace NPoGuiPrivate
         }
     }
 
-    void begin_rendering(VkCommandBuffer commandBuffer, VkImage swapChainResolveImage, VkImage swapChainColorImage, VkImageView swapChainResolveImageView, VkImageView swapChainColorImageView, VkImageView swapChainDepthImageView, VkExtent2D const extent, VkFormat const colorFormat, VkClearValue const *pColorClear, VkClearValue const *pDepthClear)
+    void begin_rendering(VkCommandBuffer commandBuffer, VkImage swapChainResolveImage, VkImage swapChainColorImage, VkImage swapChainDepthImage, VkImageView swapChainResolveImageView, VkImageView swapChainColorImageView, VkImageView swapChainDepthImageView, VkExtent2D const extent, VkFormat const colorFormat, VkClearValue const *pColorClear, VkClearValue const *pDepthClear)
     {
         std::array<VkClearValue, 2> clearValues{};
         clearValues[0].color = { {0.0f, 0.0f, 0.0f, 1.0f} };
@@ -167,14 +167,18 @@ SPoGuiState NPoGuiBehavior::init(SPoGuiResources &outResources, SPoGuiSettings c
     return state;
 }
 
-VkCommandBuffer NPoGuiBehavior::draw(SPoGuiResources &resources, VkImage swapChainResolveImage, VkImage swapChainColorImage, VkImageView swapChainResolveImageView, VkImageView swapChainColorImageView, VkImageView swapChainDepthImageView, VkExtent2D const extent, VkFormat const colorFormat, int const imageIndex)
+VkCommandBuffer NPoGuiBehavior::draw(SPoGuiResources &resources, VkImage swapChainResolveImage, VkImage swapChainColorImage, VkImage swapChainDepthImage, VkImageView swapChainResolveImageView, VkImageView swapChainColorImageView, VkImageView swapChainDepthImageView, VkExtent2D const extent, VkFormat const colorFormat, VkFormat const depthFormat, int const index)
 {
     ImGui::SetCurrentContext(resources.mpContext);
     using namespace NPoGuiPrivate;
-    VkCommandBuffer buffer = resources.mCommandBuffers[imageIndex];
+    VkCommandBuffer buffer = resources.mCommandBuffers[index];
     NPoVulkanDeviceBehavior::begin_command_buffer(buffer, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
 
-    begin_rendering(buffer, swapChainResolveImage, swapChainColorImage, swapChainResolveImageView, swapChainColorImageView, swapChainDepthImageView, extent, colorFormat, /*pColorClear*/ nullptr, /*pDepthClear*/ nullptr);
+    NPoVulkanDeviceBehavior::transition_image_layout_command(buffer, swapChainColorImage, colorFormat, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 1);
+    NPoVulkanDeviceBehavior::transition_image_layout_command(buffer, swapChainResolveImage, colorFormat, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 1);
+    NPoVulkanDeviceBehavior::transition_image_layout_command(buffer, swapChainDepthImage, depthFormat, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, 1);
+
+    begin_rendering(buffer, swapChainResolveImage, swapChainColorImage, swapChainDepthImage, swapChainResolveImageView, swapChainColorImageView, swapChainDepthImageView, extent, colorFormat, /*pColorClear*/ nullptr, /*pDepthClear*/ nullptr);
 
     if (ImDrawData *pDrawData = ImGui::GetDrawData())
     {

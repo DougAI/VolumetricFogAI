@@ -30,6 +30,7 @@ struct SPoVulkanWindowSettings
 	std::array<SPoGameObjectSettings, NPoGameObjectBehavior::gk_max_game_objects> mGameObjects;
 	SPoGuiSettings mGui;
 	SPoVulkanPipelineSettings mPipeline = {};
+	static int const skMaxShaders = 10;
 };
 
 struct SPoVulkanWindowState
@@ -42,7 +43,6 @@ struct SPoVulkanWindowState
 	SSwapchainSupportDetails mSwapchainSupportDetails = {};
 	SPoWindowId mUniqueId = {};
 	SPoGuiState mGui = {};
-	SPoVulkanPipelineState mPipeline = {};
 };
 
 struct SPoVulkanWindowResources
@@ -60,7 +60,6 @@ struct SPoVulkanWindowResources
 	std::vector<VkFence> mInFlightFences;
 	std::array<SPoGameObjectResources, NPoGameObjectBehavior::gk_max_game_objects> mGameObjects;
 	SPoGuiResources mGui = {};
-	SPoVulkanPipelineResources mPipeline = {};
 };
 
 struct SPoVulkanDeviceSettings

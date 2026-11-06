@@ -1,0 +1,19 @@
+
+
+============= PO VULKAN BUGS =========
+
+This is for tracking bugs that occurred
+
+======================================
+
+
+10/23/2026 Bug 01 - Fixed!
+
+When clicking on the gui for setting the shader/model an error pops up saying shared ids something or other... see bugs/images/10_23_2026_gui_validation_error.png
+
+validation layer: vkQueueSubmit(): pSubmits[0] performs a layout transition on presentable VkImage 0x1040000000104, but the image has not been acquired from VkSwapchainKHR 0x1020000000102 (either never or since the last present operation).
+The Vulkan spec states: Use of a presentable image must occur only after the image is returned by vkAcquireNextImageKHR, and before it is released by vkQueuePresentKHR. This includes transitioning the image layout and rendering commands (https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainKHR.html#_description)
+validation layer: vkQueueSubmit(): pSubmits[0] performs a layout transition on presentable VkImage 0x1030000000103, but the image has not been acquired from VkSwapchainKHR 0x1020000000102 (either never or since the last present operation).
+The Vulkan spec states: Use of a presentable image must occur only after the image is returned by vkAcquireNextImageKHR, and before it is released by vkQueuePresentKHR. This includes transitioning the image layout and rendering commands (https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainKHR.html#_description)
+validation layer: vkQueueSubmit(): pSubmits[0] performs a layout transition on presentable VkImage 0x1050000000105, but the image has not been acquired from VkSwapchainKHR 0x1020000000102 (either never or since the last present operation).
+The Vulkan spec states: Use of a presentable image must occur only after the image is returned by vkAcquireNextImageKHR, and before it is released by vkQueuePresentKHR. This includes transitioning the image layout and rendering commands (https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainKHR.html#_description)

@@ -104,15 +104,19 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>$(SolutionDir)PoVulkan\thirdparty\imgui;C:\VulkanSDK\1.4.350.0\Include;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\tinyobjloader;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\stb;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glm;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glfw-3.4.bin.WIN64\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\GitPackages\slang-2026.19-windows-x86_64\include;$(SolutionDir)PoVulkan\thirdparty\imgui;C:\VulkanSDK\1.4.350.0\Include;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\tinyobjloader;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\stb;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glm;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glfw-3.4.bin.WIN64\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glfw-3.4.bin.WIN64\lib-vc2022;C:\VulkanSDK\1.4.350.0\Lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glfw-3.4.bin.WIN64\lib-vc2022;C:\VulkanSDK\1.4.350.0\Lib;C:\GitPackages\slang-2026.19-windows-x86_64\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>vulkan-1.lib;glfw3.lib;slang.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
+    <PostBuildEvent>
+      <Command>copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang.dll" "$(TargetDir)"
+copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang-compiler.dll" "$(TargetDir)" </Command>
+    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
@@ -122,7 +126,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>$(SolutionDir)PoVulkan\thirdparty\imgui;C:\VulkanSDK\1.4.350.0\Include;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\tinyobjloader;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\stb;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glm;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glfw-3.4.bin.WIN64\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\GitPackages\slang-2026.19-windows-x86_64\include;$(SolutionDir)PoVulkan\thirdparty\imgui;C:\VulkanSDK\1.4.350.0\Include;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\tinyobjloader;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\stb;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glm;C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glfw-3.4.bin.WIN64\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
     </ClCompile>
     <Link>
@@ -130,9 +134,13 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glfw-3.4.bin.WIN64\lib-vc2022;C:\VulkanSDK\1.4.350.0\Lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glfw-3.4.bin.WIN64\lib-vc2022;C:\VulkanSDK\1.4.350.0\Lib;C:\GitPackages\slang-2026.19-windows-x86_64\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>vulkan-1.lib;glfw3.lib;slang.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
+    <PostBuildEvent>
+      <Command>copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang.dll" "$(TargetDir)"
+copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang-compiler.dll" "$(TargetDir)" </Command>
+    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
@@ -207,6 +215,7 @@
   </ItemGroup>
   <ItemGroup>
     <Text Include="thirdparty\imgui\LICENSE.txt" />
+    <Text Include="_bugs.txt" />
     <Text Include="_plan.txt" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

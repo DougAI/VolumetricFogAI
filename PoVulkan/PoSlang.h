@@ -1,7 +1,7 @@
 #pragma once
 
-#include <slang/slang.h>
-#include <slang/slang-com-ptr.h>
+#include <slang.h>
+#include <slang-com-ptr.h>
 #include "PoGLFW.h"
 #include "PoMaterial.h"
 #include "PoSlangPipelineLayoutBuilder.h"
@@ -9,6 +9,35 @@
 #include <string>
 #include <vector>
 #include <filesystem>
+
+enum class EPoShaderFlags : uint8_t
+{
+	None = 0,
+	Vertex = 1 << 0,
+	Fragment = 1 << 1,
+	Compute = 1 << 2,
+	Error = 1 << 3,
+	VertexAndFragment = Vertex | Fragment
+};
+
+inline bool is_shader_flag_present(uint8_t const container, EPoShaderFlags const flag)
+{
+	uint8_t const flagAsInt = static_cast<uint8_t>(flag);
+	return ((container & flagAsInt) == flagAsInt);
+}
+
+inline bool is_shader_flag_present(EPoShaderFlags const container, EPoShaderFlags const flag)
+{
+	uint8_t const flagAsInt = static_cast<uint8_t>(flag);
+	uint8_t const containerAsInt = static_cast<uint8_t>(container);
+	return ((containerAsInt & flagAsInt) == flagAsInt);
+}
+
+inline bool is_shader_flag_present(EPoShaderFlags const container, uint8_t const flag)
+{
+	uint8_t const containerAsInt = static_cast<uint8_t>(container);
+	return ((containerAsInt & flag) == flag);
+}
 
 struct SPoSlangSettings
 {
@@ -34,16 +63,8 @@ struct SPoShaderUpdateInfo
 {
 	std::filesystem::file_time_type mTime = {};
 	int mCurrentGeneration = -1;
+	EPoShaderFlags mFlags = EPoShaderFlags::None;
 };
-
-// Plan :
-// Pull out mShaders and mShaderUpdateInfo into it's own struct
-// Then have an instance of that struct for Vertex + Fragment
-// Then have an instance for compute shaders specifically
-// Compute shaders don't need a wrapper struct they can just be a vector of arrays
-// Then we will add an explicit set of functions for them
-// Why don't we make an explicit namespace for them
-// Then we can move their contents into dedicated structs kinda like how they are already going to for state.
 
 struct SPoShaderCollectionState
 {
@@ -55,7 +76,6 @@ struct SPoSlangState
 {
 	VkDevice mDevice = VK_NULL_HANDLE;
 	SPoShaderCollectionState mShaderCollection = {};
-	SPoShaderCollectionState mComputeCollection = {};
 	int mGlobalGeneration = -1;
 };
 
@@ -69,56 +89,34 @@ struct SPoSlangProgram
 struct SPoSlangShaderModule
 {
 	Slang::ComPtr<slang::IModule> mpModule;
-	VkShaderModule mVertexShaderModule = {};
-	VkShaderModule mFragmentShaderModule = {};
-	//Slang::ComPtr<slang::IComponentType> mPrograms[SPoSlangSettings::skMaxShaderModules] = {};
-	SPoSlangProgram mProgram = {};
+	VkShaderModule mVertexShaderModule = VK_NULL_HANDLE;
+	VkShaderModule mFragmentShaderModule = VK_NULL_HANDLE;
+	VkShaderModule mComputeShaderModule = VK_NULL_HANDLE;
+	SPoSlangProgram mGraphicsProgram = {};
+	SPoSlangProgram mComputeProgram = {};
 };
 
-
-
-struct SPoSlangComputeModule
-{
-	Slang::ComPtr<slang::IModule> mpModule;
-	VkShaderModule mShaderModule = {};
-	//Slang::ComPtr<slang::IComponentType> mPrograms[SPoSlangSettings::skMaxShaderModules] = {};
-	SPoSlangProgram mProgram = {};
-};
 
 struct SPoSlangSession
 {
 	Slang::ComPtr<slang::ISession> mpSessionInstance;
 	std::vector<SPoSlangShaderModule> mShaderModules;
-	std::vector<SPoSlangComputeModule> mComputeModules;
 };
 
 struct SPoSlangResources
 {
 	Slang::ComPtr<slang::IGlobalSession> mpGlobalSession;
-	SPoSlangSession mComputeSession;
 	SPoSlangSession mGraphicsSession;
-	std::vector<SPoSlangSession> mStaleSessions;
-
-	Slang::ComPtr<slang::ISession> mpSessionInstance;
-	Slang::ComPtr<slang::ISession> mpComputeSessionInstance;
-	std::vector<std::array<SPoSlangShaderModule, SPoSlangSettings::skMaxShaderModules>> mShaderModules;
-	std::vector<std::array<SPoSlangComputeModule, SPoSlangSettings::skMaxShaderModules>> mComputeModules;
 };
-
-// maybe write higher level thing that gets converted to slang
-// slang shaders
-// compile slang shaders
-// reflect info from slang shaders
-// build pipeline from slang shaders + additional settings info
 
 namespace NPoSlangBehavior
 {
 	SPoSlangState init(SPoSlangResources &outResources, SPoSlangSettings const &settings, VkDevice device);
 	bool refresh_compute_shader(SPoSlangResources &inOutResources, SPoSlangState &inOutState, char const *slangShaderPath);
-	bool refresh_shaders(SPoSlangResources &inOutResources, SPoSlangState &inOutState, SPoSlangSettings const &settings);
-	bool refresh_shader(SPoSlangResources &inOutResources, SPoSlangState &inOutState, char const *slangShaderPath);
+	bool refresh_graphics_shader(SPoSlangResources &inOutResources, SPoSlangState &inOutState, char const *slangShaderPath);
 	void get_current_compute_shader(VkShaderModule &outCompute, Slang::ComPtr<slang::IComponentType> &pOutCompositeProgram, SPoSlangState const &state, SPoSlangResources &resources, char const *pShaderFile);
-	void get_current_shaders(VkShaderModule &outVertex, VkShaderModule &outFragment, SPoSlangState const &state, SPoSlangResources &resources, char const *pShaderFile);
+	void get_current_graphics_shaders(VkShaderModule &outVertex, VkShaderModule &outFragment, SPoSlangState const &state, SPoSlangResources &resources, char const *pShaderFile);
+	SPoShaderUpdateInfo const *get_shader_data(SPoSlangShaderModule const *&outPoModule, SPoSlangResources const &resources, SPoSlangState const &state, char const *slangShaderPath);
 	void get_current_default_shaders(VkShaderModule &outVertex, VkShaderModule &outFragment, SPoSlangState const &state, SPoSlangResources &resources);
 	void cleanup(SPoSlangResources &inOutResources, SPoSlangState &inOutState, SPoSlangSettings const &settings);
 }

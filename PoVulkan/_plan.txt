@@ -7,51 +7,32 @@ load simple primitives and construct scenes for testing physics.
 
 ======================================
 
-stage 1 ====== Build the renderer
-a) we are not going to worry about reusing logical devices and saving memory by reusing graphics pipelines and the like.
 
-later we can circle back to this idea and cache the logical devices when requesting one and needing to make a new one.
+Today I am going to be working shader reflection for vetex and fragment shaders
 
-b) surfaces will act as the "window"
-
-c) we now are at a crossroads with the original implementation
-- original used global single texture for the texture image
-- our version wants to make it so you can load in multiple textures
-- same for models
-- need to design how we are going to organize things generally
-
-I'll probably want a simple asset system to start. maybe abstract a smidge to start.
-- have a struct Called SPoAssetPath
-- NPoAssetBehavior::LoadAsset(SPoAssetPath path) => SPoAsset
-- SPoAsset has a header with a type a name, and a datas
-- - type is switched to call into a corrersponding load func
-- - - e.g.
-
-void tick_function_of_random_game_thing()
-{
-	// load a static mesh
-	SPoStaticMesh staticMesh;
-
-	if (NPoAssetBehavioir::LoadAsset(mpEngineInstanceToHoldAsset, staticMesh, mPoStaticMeshAssetPath, SPoStaticMesh::Type))
-	{
-		staticMesh... do stuff with it
-	}
+Goals : I want to be able to load a new shader in, 
+	and have the GUI populate with the parameters.
+	I want to be able to set the arguments.
 
 
-}
+1) study my compute shader reflection demo and map out 
+	how it will be applied to vertex and fragment shaders
+[x] call build_layout_description on the composite program vertex+fragment
+[x] Print out parameters and their info as a hierarchy
+Will have to change how reflection data is mapped...
+	will probably have to extract full tree of parameters with names and types accordingly.
+[] build that tree
+- info needed will be BindingType, name, link to next node, 
 
-struct SPoVulkanTexture
+2) 
 
-struct SPoVulkanModel
-
-struct SPoVulkanShader
-
-struct SPoMaterial 
+****** TODO Decide step 2 once step 1 is done *****
 
 
+Things I am not gonna do
+make it perfectly resilient
 
-Engine
-{
-	
-}
+next time build out the reflected data as an explicit tree for iteration so that you can just iterate over it directly instead of having to implement this logic manually in multiple spots.
+next time I need to see if I can add start building the descriptor sets from the reflection data
+
 

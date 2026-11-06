@@ -30,15 +30,35 @@ namespace NPoAppPrivate
 		return sqrtf(vec3_dot(v, v));
 	}
 
-	void get_all_models(std::vector<std::string> &inOutFiles, std::filesystem::path baseDirectory, std::string ext)
+	void get_all_files(std::vector<std::string> &inOutFiles, std::filesystem::path baseDirectory, std::string ext)
 	{
-		if (std::filesystem::exists(baseDirectory) && std::filesystem::is_directory(baseDirectory))
+		std::error_code code;
+		if (std::filesystem::exists(baseDirectory, code) && std::filesystem::is_directory(baseDirectory, code))
 		{
-			for (auto const &entry : std::filesystem::recursive_directory_iterator(baseDirectory))
+			if (code.value() != 0)
 			{
-				if (std::filesystem::is_regular_file(entry) && entry.path().extension() == ext)
+				inOutFiles = {};
+				return;
+			}
+			for (auto const &entry : std::filesystem::recursive_directory_iterator(baseDirectory, code))
+			{
+				if (code.value() != 0)
 				{
-					inOutFiles.push_back(entry.path().string());
+					inOutFiles = {};
+					return;
+				}
+				bool const isRegularFile = std::filesystem::is_regular_file(entry, code);
+				if (code.value() != 0)
+				{
+					inOutFiles = {};
+					return;
+				}
+				if (isRegularFile)
+				{
+					if (entry.path().extension() == ext)
+					{
+						inOutFiles.push_back(entry.path().string());
+					}
 				}
 			}
 		}
@@ -78,7 +98,7 @@ namespace NPoAppPrivate
 					std::vector<std::string> modelFiles;
 					std::filesystem::path baseModelDirectory = "models/";
 					std::string modelExt = ".obj";
-					get_all_models(modelFiles, baseModelDirectory, modelExt);
+					get_all_files(modelFiles, baseModelDirectory, modelExt);
 					for (int modelIndex = 0; modelIndex < modelFiles.size(); ++modelIndex)
 					{
 						if (NPoMeshBehavior::get_mesh_asset(nullptr, resources.mDevice.mMeshCollection, state.mDevice.mMeshCollection, modelFiles[modelIndex].c_str()) == nullptr)
@@ -131,54 +151,82 @@ namespace NPoAppPrivate
 				}
 				if (ImGui::CollapsingHeader("shader selection"))
 				{
-					std::vector<std::string> modelFiles;
-					std::filesystem::path baseModelDirectory = "shaders/";
-					std::string modelExt = ".slang";
-					get_all_models(modelFiles, baseModelDirectory, modelExt);
-					for (int modelIndex = 0; modelIndex < modelFiles.size(); ++modelIndex)
+					std::vector<std::string> shaderFiles;
+					std::filesystem::path baseShaderDirectory = "shaders/";
+					std::string shaderExt = ".slang";
+					get_all_files(shaderFiles, baseShaderDirectory, shaderExt);
+					for (int shaderIndex = static_cast<int>(shaderFiles.size()) - 1; shaderIndex >= 0 ; --shaderIndex)
 					{
-						NPoSlangBehavior::refresh_shader(resources.mDevice.mSlang, state.mDevice.mSlang, modelFiles[modelIndex].c_str());
+						NPoSlangBehavior::refresh_graphics_shader(resources.mDevice.mSlang, state.mDevice.mSlang, shaderFiles[shaderIndex].c_str());
+						SPoSlangShaderModule const *pPoModule;
+						SPoShaderUpdateInfo const *pUpdateInfo = NPoSlangBehavior::get_shader_data(pPoModule, resources.mDevice.mSlang, state.mDevice.mSlang, shaderFiles[shaderIndex].c_str());
+						if (pUpdateInfo == nullptr || 
+							!is_shader_flag_present(pUpdateInfo->mFlags, EPoShaderFlags::VertexAndFragment))
+						{
+							shaderFiles[shaderIndex] = shaderFiles[shaderFiles.size() - 1];
+							shaderFiles.pop_back();
+							continue; // warning : removal occurred be careful of invalid memory
+						}
 					}
-					for (int gameObjectIndex = 0; gameObjectIndex < windowRenderState.mGameObjects.size(); ++gameObjectIndex)
+					int defaultIndex = 0;
+					for (; defaultIndex < shaderFiles.size(); ++defaultIndex)
 					{
-						int modelIndex = -1;
-						for (int index = 0; index < modelFiles.size(); ++index)
+						if (shaderFiles.size())
 						{
-							if (modelFiles.size())
+							if (shaderFiles[defaultIndex] == settings.mDevice.mSlang.mSlangDefaultShader)
 							{
-								if (modelFiles[index] == windowRenderState.mGameObjects[gameObjectIndex].mShader)
-								{
-									modelIndex = index;
-									break;
-								}
+								break;
 							}
 						}
-						if (modelIndex < 0 || modelIndex >= modelFiles.size())
+					}
+
+					if (shaderFiles.size() > 0)
+					{
+						for (int gameObjectIndex = 0; gameObjectIndex < windowRenderState.mGameObjects.size(); ++gameObjectIndex)
 						{
-							modelIndex = 0;
-							windowRenderState.mGameObjects[gameObjectIndex].mShader = modelFiles[modelIndex];
-						}
-						static char const *skDefault = "Model Selection Dropdown##";
-						char pName[sizeof(skDefault) + 200] = { 0 };
-						sprintf_s(pName, sizeof(pName), "%s%d", skDefault, gameObjectIndex);
-						if (ImGui::BeginCombo(pName, modelFiles[modelIndex].c_str()))
-						{
-							for (int i = 0; i < modelFiles.size(); ++i)
+							int shaderIndex = defaultIndex;
+							for (int index = 0; index < shaderFiles.size(); ++index)
 							{
-								bool const isSelected = modelIndex == i;
-
-								if (ImGui::Selectable(modelFiles[i].c_str(), isSelected))
+								if (shaderFiles.size())
 								{
-									modelIndex = i;
-									windowRenderState.mGameObjects[gameObjectIndex].mShader = modelFiles[modelIndex];
-								}
-
-								if (isSelected)
-								{
-									ImGui::SetItemDefaultFocus();
+									if (shaderFiles[index] == windowRenderState.mGameObjects[gameObjectIndex].mShader)
+									{
+										shaderIndex = index;
+										break;
+									}
 								}
 							}
-							ImGui::EndCombo();
+							if (shaderIndex < 0 || shaderIndex >= shaderFiles.size())
+							{
+								shaderIndex = 0;
+								windowRenderState.mGameObjects[gameObjectIndex].mShader = shaderFiles[shaderIndex];
+								NPoSlangBehavior::refresh_graphics_shader(resources.mDevice.mSlang, state.mDevice.mSlang,
+									shaderFiles[shaderIndex].c_str());
+							}
+							static char const *skDefault = "Shader Selection Dropdown##";
+							char pName[sizeof(skDefault) + 200] = { 0 };
+							sprintf_s(pName, sizeof(pName), "%s%d", skDefault, gameObjectIndex);
+							if (ImGui::BeginCombo(pName, shaderFiles[shaderIndex].c_str()))
+							{
+								for (int i = 0; i < shaderFiles.size(); ++i)
+								{
+									bool const isSelected = shaderIndex == i;
+
+									if (ImGui::Selectable(shaderFiles[i].c_str(), isSelected))
+									{
+										shaderIndex = i;
+										windowRenderState.mGameObjects[gameObjectIndex].mShader = shaderFiles[shaderIndex];
+										NPoSlangBehavior::refresh_graphics_shader(resources.mDevice.mSlang, state.mDevice.mSlang,
+											shaderFiles[shaderIndex].c_str());
+									}
+
+									if (isSelected)
+									{
+										ImGui::SetItemDefaultFocus();
+									}
+								}
+								ImGui::EndCombo();
+							}
 						}
 					}
 				}
@@ -219,11 +267,12 @@ namespace NPoAppPrivate
 		state.mTimeSinceStart = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - state.mStartTime).count();
 		state.mCurrentTime = currentTime;
 
-		if (state.mFrame < 5)
-		{
-			state.mWindows.push_back(NPoWindowBehavior::init(resources.mWindows.emplace_back(), settings.mWindow));
-			NPoVulkanDeviceBehavior::add_window(resources.mDevice, state.mDevice, settings.mDevice, resources.mWindows.back().mpWindow);
-		}
+		// TEST CODE FOR MAKING SURE NO GLOBAL STATE IS CARRYING ACROSS AND OR BEING VIOLATED
+		//if (state.mFrame < 5)
+		//{
+		//	state.mWindows.push_back(NPoWindowBehavior::init(resources.mWindows.emplace_back(), settings.mWindow));
+		//	NPoVulkanDeviceBehavior::add_window(resources.mDevice, state.mDevice, settings.mDevice, resources.mWindows.back().mpWindow);
+		//}
 
 		for (size_t windowIndex = resources.mWindows.size(); windowIndex > 0; )
 		{
@@ -272,7 +321,12 @@ namespace NPoAppPrivate
 	{
 		if (state.mFrame % 50 == 0)
 		{
-			NPoSlangBehavior::refresh_shaders(resources.mDevice.mSlang, state.mDevice.mSlang, settings.mDevice.mSlang);
+			std::vector<std::filesystem::path> copyOfPaths = state.mDevice.mSlang.mShaderCollection.mPaths;
+			for (auto path : copyOfPaths)
+			{
+				std::string strpath = path.string();
+				NPoSlangBehavior::refresh_graphics_shader(resources.mDevice.mSlang, state.mDevice.mSlang, strpath.c_str());
+			}
 			NPoMeshBehavior::refresh_mesh_asset(resources.mDevice.mMeshCollection, state.mDevice.mMeshCollection, settings.mDevice.mMeshCollection.mMesh.mDefaultPath.c_str());
 		}
 		// we have two options. I think the sanest thing is to...

@@ -29,7 +29,7 @@ struct SPoGuiResources
 
 namespace NPoGuiBehavior
 {
-	VkCommandBuffer draw(SPoGuiResources &inOutResources, VkImage swapChainResolveImage, VkImage swapChainColorImage, VkImageView swapChainResolveImageView, VkImageView swapChainColorImageView, VkImageView swapChainDepthImageView, VkExtent2D const extent, VkFormat const colorFormat, int const imageIndex);
+	VkCommandBuffer draw(SPoGuiResources &inOutResources, VkImage swapChainResolveImage, VkImage swapChainColorImage, VkImage swapChainDepthImage, VkImageView swapChainResolveImageView, VkImageView swapChainColorImageView, VkImageView swapChainDepthImageView, VkExtent2D const extent, VkFormat const colorFormat, VkFormat const depthFormat, int const index);
 
 	SPoGuiState init(SPoGuiResources &outResources, SPoGuiSettings const &settings, VkDevice device, int const width, int const height, GLFWwindow *pWindow, VkFormat const colorFormat,
 		uint32_t const apiVersion, VkInstance instance, VkPhysicalDevice physicalDevice, VkCommandPool commandPool, uint32_t const queueFamily, VkQueue queue, uint32_t const minImageCount, uint32_t const imageCount, VkSampleCountFlagBits const msaaSamples,

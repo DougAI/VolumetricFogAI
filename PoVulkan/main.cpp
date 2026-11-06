@@ -6,10 +6,10 @@
 
 int main()
 {
-	try
+	//try
 	{
 		
-		static int const skMax = 3;
+		static int const skMax = 1;
 		SPoAppSettings settings[skMax];
 		SPoAppState state[skMax];
 		SPoAppResources resources[skMax];
@@ -28,10 +28,10 @@ int main()
 		}
 		glfwTerminate();
 	}
-	catch (const std::exception &e)
-	{
-		std::cout << e.what() << std::endl;
-		return EXIT_FAILURE;
-	}
+	//catch (const std::exception &e)
+	//{
+	//	std::cout << e.what() << std::endl;
+	//	return EXIT_FAILURE;
+	//}
 	return 0;
 }

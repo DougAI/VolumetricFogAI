@@ -3,6 +3,7 @@
 #include "PoGlm.h"
 #include "PoGlfw.h"
 #include "PoTransform.h"
+#include "PoVulkanPipeline.h"
 
 #include <string>
 
@@ -20,9 +21,9 @@ struct SPoGameObjectState
 	glm::vec3 mVelocity = { 0.0f, 0.0f, 0.0f };
 	VkDevice mDevice = VK_NULL_HANDLE;
 	// this is used to help identify which group it renders with
-	VkPipeline mPipeline = VK_NULL_HANDLE;
 	std::string mModel;
 	std::string mShader;
+	SPoVulkanPipelineState mPipeline;
 };
 
 struct SPoGameObjectResources
@@ -32,6 +33,7 @@ struct SPoGameObjectResources
 	std::vector<void *> mUniformBuffersMapped;
 
 	std::vector<VkDescriptorSet> mDescriptorSets;
+	SPoVulkanPipelineResources mPipeline;
 };
 
 namespace NPoGameObjectBehavior

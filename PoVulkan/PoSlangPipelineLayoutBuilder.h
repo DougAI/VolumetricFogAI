@@ -1,6 +1,6 @@
 #pragma once
 
-#include <slang/slang.h>
+#include <slang.h>
 #include <vulkan/vulkan.h>
 #include <algorithm>
 #include <cstdint>
@@ -112,9 +112,24 @@ namespace NPoPipelineLayoutBuilder
 	{
 		inline void remap_sets(std::shared_ptr<SShaderObject> const &pObject, std::vector<uint32_t> const &remap)
 		{
-			if (pObject->mUniformBuffer) pObject->mUniformBuffer->mSet = remap[pObject->mUniformBuffer->mSet];
-			for (auto &range : pObject->mRanges) if (range) range->mSet = remap[range->mSet];
-			for (auto &child : pObject->mChildren) if (child) remap_sets(child, remap);
+			if (pObject->mUniformBuffer)
+			{
+				pObject->mUniformBuffer->mSet = remap[pObject->mUniformBuffer->mSet];
+			}
+			for (auto &range : pObject->mRanges)
+			{
+				if (range)
+				{
+					range->mSet = remap[range->mSet];
+				}
+			}
+			for (auto &child : pObject->mChildren)
+			{
+				if (child)
+				{
+					remap_sets(child, remap);
+				}
+			}
 		}
 
 		inline size_t reserve_set(SLayoutDescription &inOutDescription)
@@ -259,6 +274,15 @@ namespace NPoPipelineLayoutBuilder
 
 			auto &sets = description.mSets;
 			std::vector<uint32_t> remap(sets.size());
+			uint32_t next = 0;
+			// to skip over empty 
+			for (size_t i = 0; i < sets.size(); ++i)
+			{
+				if (!sets[i].empty())
+				{
+					remap[i] = next++;
+				}
+			}
 			for (auto &object : outParameters.mEntryPoints)
 			{
 				remap_sets(object, remap);

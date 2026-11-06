@@ -208,5 +208,6 @@
   <ItemGroup>
     <Text Include="_plan.txt" />
     <Text Include="thirdparty\imgui\LICENSE.txt" />
+    <Text Include="_bugs.txt" />
   </ItemGroup>
 </Project>

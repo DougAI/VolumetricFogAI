@@ -8,7 +8,7 @@ struct Material
 	SamplerState sampler;
 };
 
-struct Scene
+struct Scene 
 {
 	float4 ambient;
 	ParameterBlock<Material> material;

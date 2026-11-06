@@ -11,7 +11,7 @@
 #include <array>
 #include <ios>
 #include <fstream>
-#include <slang/slang-cpp-types-core.h>
+#include <slang-cpp-types-core.h>
 
 
 /* Implementation for vulkan device behavior.
@@ -363,12 +363,28 @@ namespace NPoVulkanDevicePrivate
 
 	std::vector<char> read_file_if_exists(std::string const &path)
 	{
-		if (!std::filesystem::exists(path))
+		std::vector<char> result;
+		int skMaxTries = 5;
+		for (int i = 0; i < skMaxTries; ++i)
 		{
-			return {};
-		}
+			try
+			{
+				std::error_code code;
+				if (!std::filesystem::exists(path, code))
+				{
+					return {};
+				}
 
-		return read_file(path);
+				result = read_file(path);
+				return result;
+			}
+			catch (...)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(100));
+				continue;
+			}
+		}
+		return result;
 	}
 
 	void create_pipeline_cache(VkPipelineCache &outCache, VkDevice device, std::string path)
@@ -502,7 +518,7 @@ namespace NPoVulkanDevicePrivate
 	(x) createDescriptorSets(inOutResources); => being done via game objects though would like to move it back over here
 	(x) createCommandBuffers(inOutResources);*/
 
-	void draw_scene(VkCommandBuffer commandBuffer, VkPipeline graphicsPipeline, VkPipelineLayout pipelineLayout,
+	void draw_scene(VkCommandBuffer commandBuffer,
 		SPoMeshCollectionResources &meshCollectionResources, SPoMeshCollectionState &meshCollectionState,
 		std::array<SPoGameObjectResources, NPoGameObjectBehavior::gk_max_game_objects> &gameObjectsResources,
 		std::array<SPoGameObjectState, NPoGameObjectBehavior::gk_max_game_objects> &gameObjectsState,
@@ -545,7 +561,6 @@ namespace NPoVulkanDevicePrivate
 
 
 
-		vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
 		VkDeviceSize offsets[] = { 0 };
 
 		VkViewport viewport{};
@@ -555,13 +570,12 @@ namespace NPoVulkanDevicePrivate
 		viewport.height = static_cast<float>(extent.height);
 		viewport.minDepth = 0.0f;
 		viewport.maxDepth = 1.0f;
-		vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
 
 		VkRect2D scissor{};
 		scissor.offset = { 0, 0 };
 		scissor.extent = extent;
-		vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
-
+		VkPipeline pipeline;
+		VkPipelineLayout layout;
 		for (int meshIndex = 0; meshIndex < indexBuffers.size(); ++meshIndex)
 		{
 			vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers.data() + meshIndex, offsets);
@@ -570,9 +584,13 @@ namespace NPoVulkanDevicePrivate
 
 			for (int i = 0; i < NPoGameObjectBehavior::gk_max_game_objects; ++i)
 			{
+				NPoVulkanPipelineBehavior::get_current_pipeline(layout, pipeline, gameObjectsResources[i].mPipeline, gameObjectsState[i].mPipeline);
+				vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+				vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+				vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
 				if (gameObjectMeshMap[i] == meshIndex)
 				{
-					vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &(gameObjectsResources[i].mDescriptorSets[currentFrame]), 0, nullptr);
+					vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &(gameObjectsResources[i].mDescriptorSets[currentFrame]), 0, nullptr);
 					vkCmdDrawIndexed(commandBuffer, indexCount, 1, 0, 0, 0);
 				}
 			}
@@ -581,9 +599,9 @@ namespace NPoVulkanDevicePrivate
 
 	void record_dynamic_command_buffer(VkCommandBuffer commandBuffer, int currentFrame,
 		VkImageView swapChainColorImageView, VkImageView swapChainResolveImageView, VkImageView swapChainDepthImageView,
-		VkImage const swapChainColorImage, VkImage const swapChainResolveImage,
-		VkExtent2D const &swapChainExtent, VkFormat const colorFormat,
-		VkPipeline graphicsPipeline, VkPipelineLayout pipelineLayout, SPoMeshCollectionResources &meshCollectionResources, SPoMeshCollectionState &meshCollectionState,
+		VkImage const swapChainColorImage, VkImage const swapChainResolveImage, VkImage swapChainDepthImage,
+		VkExtent2D const &swapChainExtent, VkFormat const colorFormat, VkFormat const depthFormat,
+		SPoMeshCollectionResources &meshCollectionResources, SPoMeshCollectionState &meshCollectionState,
 		std::array<SPoGameObjectResources, NPoGameObjectBehavior::gk_max_game_objects> &gameObjectsResources,
 		std::array<SPoGameObjectState, NPoGameObjectBehavior::gk_max_game_objects> &gameObjectsState)
 	{
@@ -591,12 +609,13 @@ namespace NPoVulkanDevicePrivate
 
 		NPoVulkanDeviceBehavior::transition_image_layout_command(commandBuffer, swapChainResolveImage, colorFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 1);
 		NPoVulkanDeviceBehavior::transition_image_layout_command(commandBuffer, swapChainColorImage, colorFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 1);
+		NPoVulkanDeviceBehavior::transition_image_layout_command(commandBuffer, swapChainDepthImage, depthFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, 1);
 
 		std::array<VkClearValue, 2> clearValues{};
 		clearValues[0].color = { {0.0f, 0.0f, 0.0f, 1.0f} };
 		clearValues[1].depthStencil = { 1.0f, 0 };
 		NPoVulkanDeviceBehavior::begin_rendering(commandBuffer, swapChainResolveImage, swapChainColorImage, swapChainResolveImageView, swapChainColorImageView, swapChainDepthImageView, swapChainExtent, colorFormat, &(clearValues[0]), &(clearValues[1]));
-		draw_scene(commandBuffer, graphicsPipeline, pipelineLayout, meshCollectionResources, meshCollectionState, gameObjectsResources, gameObjectsState, swapChainExtent, currentFrame);
+		draw_scene(commandBuffer, meshCollectionResources, meshCollectionState, gameObjectsResources, gameObjectsState, swapChainExtent, currentFrame);
 
 		vkCmdEndRendering(commandBuffer);
 
@@ -663,18 +682,34 @@ void NPoVulkanDeviceBehavior::transition_image_layout_command(VkCommandBuffer co
 	}
 	else if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED && newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
 	{
-		barrier.srcAccessMask = 0;
+		barrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 		barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 
-		sourceStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+		sourceStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+		destinationStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+	}
+	else if (oldLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL && newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+	{
+		barrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+		barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+
+		sourceStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
 		destinationStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
 	}
 	else if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED && newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
 	{
-		barrier.srcAccessMask = 0;
+		barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 		barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 
-		sourceStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+		sourceStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+		destinationStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+	}
+	else if (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+	{
+		barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+		barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+
+		sourceStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 		destinationStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 	}
 	else if (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && newLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
@@ -716,8 +751,6 @@ void NPoVulkanDeviceBehavior::begin_command_buffer(VkCommandBuffer commandBuffer
 void NPoVulkanDeviceBehavior::begin_rendering(VkCommandBuffer commandBuffer, VkImage swapChainResolveImage, VkImage swapChainColorImage, VkImageView swapChainResolveImageView, VkImageView swapChainColorImageView, VkImageView swapChainDepthImageView, VkExtent2D const extent, VkFormat const colorFormat, VkClearValue const *pColorClear, VkClearValue const *pDepthClear)
 {
 	using namespace NPoVulkanDevicePrivate;
-	transition_image_layout_command(commandBuffer, swapChainResolveImage, colorFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 1);
-	transition_image_layout_command(commandBuffer, swapChainColorImage, colorFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 1);
 	std::array<VkClearValue, 2> clearValues{};
 	clearValues[0].color = { {0.0f, 0.0f, 0.0f, 1.0f} };
 	clearValues[1].depthStencil = { 1.0f, 0 };
@@ -772,7 +805,7 @@ void NPoVulkanDeviceBehavior::create_dynamic_graphics_pipeline(VkPipelineLayout 
 {
 	VkShaderModule slangVert;
 	VkShaderModule slangFrag;
-	NPoSlangBehavior::get_current_shaders(slangVert, slangFrag, slangState, slangResources, pShaderFile);
+	NPoSlangBehavior::get_current_graphics_shaders(slangVert, slangFrag, slangState, slangResources, pShaderFile);
 
 	VkPipelineShaderStageCreateInfo vertShaderStageInfo{};
 	vertShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -1356,19 +1389,6 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 	create_command_pool(windowResources.mCommandPool, inOutResources.mLogicalDevice, state.mQueueFamilyIndices);
 	
 	create_descriptor_set_layout(windowResources.mDescriptorSetLayout, inOutResources.mLogicalDevice);
-	// TODO : I am learning here.
-	// So the structure needs to be reworked fairly substantially. 
-	// The pipelines don't get created here, but rather when a gameobject is added that requires a new pipeline.
-	// This makes sense because a pipeline is used to render objects with a specific set of bindings and shaders
-	// We can bind multiple pipelines in our render commands so we essentially want a system like...
-	/**
-	* void add_draw_call(game_object, system) has_appropriate_pipeline(system.pipelines, game_object) => yes add game_object to that pipelines list / no create a pipeline for it and add this game object to that list
-	* void draw()
-	* for pipeline in pipelines => for object in pipeline.gameobject_draws => draw(pipeline, object)
-	*/
-	windowState.mPipeline = NPoVulkanPipelineBehavior::init(windowResources.mPipeline, windowSettings.mPipeline, inOutResources.mCache, inOutResources.mLogicalDevice, windowResources.mDescriptorSetLayout,
-		inOutState.mSlang, inOutResources.mSlang, settings.mSlang.mSlangDefaultShader,
-		state.mMsaaCount, state.mSurfaceFormat.format, state.mDepthFormat);
 	VkExtent2D const extent = NPoVulkanSwapchainBehavior::choose_swap_extent(pWindow, windowState.mSwapchainSupportDetails.mCapabilities);
 	windowState.mSwapchain = NPoVulkanSwapchainBehavior::init(windowResources.mSwapchain, windowResources.mSurface, inOutResources.mLogicalDevice, windowResources.mCommandPool, state.mGraphicsQueue,
 		windowSettings.mSwapchain, windowState.mSwapchainSupportDetails, state.mQueueFamilyIndices, extent, state.mSurfaceFormat, state.mDepthFormat, state.mMsaaCount, state.mMemoryProperties);
@@ -1379,9 +1399,14 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 	// TODO : Figure out the structure 
 	for (int i = 0; i < windowState.mGameObjects.size(); ++i)
 	{
+		auto pipeline = windowState.mGameObjects[i].mPipeline;
 		windowState.mGameObjects[i] = NPoGameObjectBehavior::init(windowResources.mGameObjects[i], settings.mWindowsSettings.mGameObjects[i],
 			inOutResources.mLogicalDevice, inOutResources.mTexture.mImageView, inOutResources.mTexture.mSampler,
 			layouts, windowResources.mDescriptorPool, state.mMemoryProperties, windowState.mSwapchain.mImageCount);
+		windowState.mGameObjects[i].mShader = settings.mSlang.mSlangDefaultShader;
+		windowState.mGameObjects[i].mPipeline = NPoVulkanPipelineBehavior::init(windowResources.mGameObjects[i].mPipeline, windowSettings.mPipeline, inOutResources.mCache, inOutResources.mLogicalDevice, windowResources.mDescriptorSetLayout,
+			inOutState.mSlang, inOutResources.mSlang, settings.mSlang.mSlangDefaultShader,
+			state.mMsaaCount, state.mSurfaceFormat.format, state.mDepthFormat);
 	}
 
 	create_command_buffers(windowResources.mCommandBuffers, inOutResources.mLogicalDevice, windowResources.mCommandPool, windowState.mSwapchain.mImageCount);
@@ -1425,7 +1450,10 @@ void NPoVulkanDeviceBehavior::close_window(SPoVulkanDeviceResources &inOutResour
 
 	vkDestroyDescriptorSetLayout(inOutResources.mLogicalDevice, windowResources.mDescriptorSetLayout, nullptr);
 
-	NPoVulkanPipelineBehavior::cleanup(windowResources.mPipeline, windowState.mPipeline, settings.mPipeline);
+	for (int i = 0; i < windowResources.mGameObjects.size(); ++i)
+	{
+		NPoVulkanPipelineBehavior::cleanup(windowResources.mGameObjects[i].mPipeline, windowState.mGameObjects[i].mPipeline, windowSettings.mPipeline);
+	}
 
 	for (size_t i = 0; i < imageCount; ++i)
 	{
@@ -1471,28 +1499,37 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 		{
 			throw std::runtime_error("failed to acquire swap chain image!");
 		}
-		NPoVulkanPipelineBehavior::refresh_pipeline(windowResources.mPipeline, windowState.mPipeline,
-			settings.mPipeline, inOutResources.mCache, inOutResources.mLogicalDevice,
-			windowResources.mDescriptorSetLayout, inOutState.mSlang, inOutResources.mSlang,
-			inOutState.mMsaaCount, inOutState.mSurfaceFormat.format, inOutState.mDepthFormat);
+
 
 		vkResetFences(device, 1, &windowResources.mInFlightFences[currentFrame]);
 
 		vkResetCommandBuffer(windowResources.mCommandBuffers[currentFrame], 0);
 
-		VkPipeline graphicsPipeline;
-		VkPipelineLayout pipelineLayout;
-		NPoVulkanPipelineBehavior::get_current_pipeline(pipelineLayout, graphicsPipeline, windowResources.mPipeline, windowState.mPipeline);
+		for (int i = 0; i < windowResources.mGameObjects.size(); ++i)
+		{
+			auto &gameObject = windowResources.mGameObjects[i];
+			auto &gameObjectState = windowState.mGameObjects[i];
 
+			if (gameObjectState.mPipeline.mShaderPath != gameObjectState.mShader)
+			{
+				gameObjectState.mPipeline.mCachedShaderGeneration = -1;
+				gameObjectState.mPipeline.mShaderPath = gameObjectState.mShader;
+			}
+
+			NPoVulkanPipelineBehavior::refresh_pipeline(gameObject.mPipeline, gameObjectState.mPipeline,
+				settings.mPipeline, inOutResources.mCache, inOutResources.mLogicalDevice,
+				windowResources.mDescriptorSetLayout, inOutState.mSlang, inOutResources.mSlang,
+				inOutState.mMsaaCount, inOutState.mSurfaceFormat.format, inOutState.mDepthFormat);
+		}
 		record_dynamic_command_buffer(windowResources.mCommandBuffers[currentFrame], currentFrame,
 			windowResources.mSwapchain.mColorImageView, windowResources.mSwapchain.mSwapchainImageViews[imageIndex], windowResources.mSwapchain.mDepthImageView,
-			windowResources.mSwapchain.mColorImage, windowResources.mSwapchain.mImages[imageIndex],
-			windowState.mSwapchain.mExtent, inOutState.mSurfaceFormat.format,
-			graphicsPipeline, pipelineLayout, inOutResources.mMeshCollection, inOutState.mMeshCollection,
+			windowResources.mSwapchain.mColorImage, windowResources.mSwapchain.mImages[imageIndex], windowResources.mSwapchain.mDepthImage,
+			windowState.mSwapchain.mExtent, inOutState.mSurfaceFormat.format, inOutState.mDepthFormat,
+			inOutResources.mMeshCollection, inOutState.mMeshCollection,
 			windowResources.mGameObjects, windowState.mGameObjects);
 
-		NPoGuiBehavior::draw(windowResources.mGui, windowResources.mSwapchain.mImages[imageIndex], windowResources.mSwapchain.mColorImage,
-			windowResources.mSwapchain.mSwapchainImageViews[imageIndex], windowResources.mSwapchain.mColorImageView, windowResources.mSwapchain.mDepthImageView, windowState.mSwapchain.mExtent, inOutState.mSurfaceFormat.format, imageIndex);
+		NPoGuiBehavior::draw(windowResources.mGui, windowResources.mSwapchain.mImages[imageIndex], windowResources.mSwapchain.mColorImage, windowResources.mSwapchain.mDepthImage,
+			windowResources.mSwapchain.mSwapchainImageViews[imageIndex], windowResources.mSwapchain.mColorImageView, windowResources.mSwapchain.mDepthImageView, windowState.mSwapchain.mExtent, inOutState.mSurfaceFormat.format, inOutState.mDepthFormat, currentFrame);
 
 		glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
 		static float sFov = 90.0f;
@@ -1515,7 +1552,24 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 		submitInfo.commandBufferCount = 2;
 		submitInfo.pCommandBuffers = commandBuffers;
 
-		VkSemaphore signalSemaphores[] = { windowResources.mRenderFinishedSemaphores[currentFrame] };
+		// unlike the resources, the imageIndex is specific to the swapchain's presenting images
+		// in this case of triple buffer, you can end up with a render sequence like this
+		// -Render_0
+		// | -grab image_0
+		// | -frame_resources_0
+		// -Finish_But_Wait_To_Present (image_0_locked)
+		// | -Render_1
+		// | | -grab image_1
+		// | | -frame_resources_1
+		// | -Finish_Queue_Present (image_1_locked)
+		// | | -Render_2
+		// | | | -grab image_2
+		// | | | -frame_resources_2
+		// | | | -Replace_Queue_Present (image_2_locked, image_1_unlocked)
+		// | -Render_3
+		// | | -grab image_1
+		// | | -frame_resources_0 *notice how frame resources and presentable image are no longer the same
+		VkSemaphore signalSemaphores[] = { windowResources.mRenderFinishedSemaphores[imageIndex] };
 		submitInfo.signalSemaphoreCount = 1;
 		submitInfo.pSignalSemaphores = signalSemaphores;
 

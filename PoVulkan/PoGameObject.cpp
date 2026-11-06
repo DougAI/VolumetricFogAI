@@ -76,6 +76,7 @@ SPoGameObjectState NPoGameObjectBehavior::init(SPoGameObjectResources &outResour
     outResources.mUniformBuffersMemory.resize(numFrames);
     outResources.mUniformBuffersMapped.resize(numFrames);
     outResources.mDescriptorSets.resize(numFrames);
+
     for (int i = 0; i < numFrames; ++i)
     {
         NPoVulkanDeviceBehavior::create_buffer (outResources.mUniformBuffers[i], outResources.mUniformBuffersMemory[i],
@@ -120,6 +121,6 @@ void NPoGameObjectBehavior::cleanup(SPoGameObjectResources &inOutResources, SPoG
         vkDestroyBuffer(inOutState.mDevice, inOutResources.mUniformBuffers[i], nullptr);
         vkFreeMemory(inOutState.mDevice, inOutResources.mUniformBuffersMemory[i], nullptr);
     }
-    inOutResources = {};
-    inOutState = {};
+    /*inOutResources = {};
+    inOutState = {};*/
 }
