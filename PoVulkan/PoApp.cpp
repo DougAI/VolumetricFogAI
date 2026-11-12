@@ -149,6 +149,82 @@ namespace NPoAppPrivate
 						}
 					}
 				}
+				if (ImGui::CollapsingHeader("texture selection"))
+				{
+					std::vector<std::string> textureFiles;
+					std::filesystem::path baseTextureDirectory = "textures/";
+					std::string jpgExt = ".jpg";
+					std::string pngExt = ".png";
+					get_all_files(textureFiles, baseTextureDirectory, jpgExt);
+					get_all_files(textureFiles, baseTextureDirectory, pngExt);
+					for (int textureIndex = 0; textureIndex < textureFiles.size(); ++textureIndex)
+					{
+						NPoTextureBehavior::refresh_texture_asset(resources.mDevice.mTextureCollection, state.mDevice.mTextureCollection, textureFiles[textureIndex].c_str());
+					}
+					for (int gameObjectIndex = 0; gameObjectIndex < windowRenderState.mGameObjects.size(); ++gameObjectIndex)
+					{
+						int textureIndex = -1;
+						for (int index = 0; index < textureFiles.size(); ++index)
+						{
+							if (textureFiles.size())
+							{
+								if (textureFiles[index] == windowRenderState.mGameObjects[gameObjectIndex].mTexture.mTexture)
+								{
+									textureIndex = index;
+									break;
+								}
+							}
+						}
+						if (textureIndex < 0 || textureIndex >= textureFiles.size())
+						{
+							textureIndex = 0;
+							windowRenderState.mGameObjects[gameObjectIndex].mTexture.mTexture = textureFiles[textureIndex];
+						}
+						static char const *skDefault = "Texture Selection Dropdown##";
+						char pName[sizeof(skDefault) + 200] = { 0 };
+						sprintf_s(pName, sizeof(pName), "%s%d", skDefault, gameObjectIndex);
+						if (ImGui::BeginCombo(pName, textureFiles[textureIndex].c_str()))
+						{
+							for (int i = 0; i < textureFiles.size(); ++i)
+							{
+								bool const isSelected = textureIndex == i;
+
+								if (ImGui::Selectable(textureFiles[i].c_str(), isSelected))
+								{
+									textureIndex = i;
+									windowRenderState.mGameObjects[gameObjectIndex].mTexture.mTexture = textureFiles[textureIndex];
+								}
+								if (ImGui::IsItemHovered())
+								{
+									int matchIndex = static_cast<int>(state.mDevice.mTextureCollection.mPaths.size()) - 1;
+									for (; matchIndex >= 0; --matchIndex)
+									{
+										if (state.mDevice.mTextureCollection.mPaths[matchIndex] == textureFiles[i])
+										{
+											std::string referencesOutput;
+											for (auto &frameIndexState : state.mDevice.mTextureCollection.mTexturesStates[matchIndex])
+											{
+												referencesOutput.append("generation id\t: \t");
+												referencesOutput.append(std::to_string(frameIndexState.mGeneration));
+												referencesOutput.append("\treferences\t: \t");
+												referencesOutput.append(std::to_string(frameIndexState.mReferences));
+												referencesOutput.append("\n\n");
+											}
+											ImGui::SetTooltip(referencesOutput.c_str());
+											break;
+										}
+									}
+								}
+
+								if (isSelected)
+								{
+									ImGui::SetItemDefaultFocus();
+								}
+							}
+							ImGui::EndCombo();
+						}
+					}
+				}
 				if (ImGui::CollapsingHeader("shader selection"))
 				{
 					std::vector<std::string> shaderFiles;

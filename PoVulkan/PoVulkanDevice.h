@@ -71,7 +71,7 @@ struct SPoVulkanDeviceSettings
 
 	SPoTextureSettings mTexture;
 	SPoMeshCollectionSettings mMeshCollection;
-	SPoMeshSettings mMesh;
+	SPoTextureCollectionSettings mTextureCollection;
 
 	SPoVulkanWindowSettings mWindowsSettings;
 	SPoSlangSettings mSlang;
@@ -98,7 +98,7 @@ struct SPoVulkanDeviceState
 	VkFormat mDepthFormat = {};
 	SPoTextureState mTexture;
 	SPoMeshCollectionState mMeshCollection;
-	SPoMeshState mMesh;
+	SPoTextureCollectionState mTextureCollection;
 	SPoSlangState mSlang;
 	SPoVulkanPipelineState mPipeline;
 };
@@ -108,7 +108,7 @@ struct SPoVulkanDeviceResources
 	VkDevice mLogicalDevice = VK_NULL_HANDLE;
 	SPoTextureResources mTexture;
 	SPoMeshCollectionResources mMeshCollection;
-	SPoMeshResources mMesh;
+	SPoTextureCollectionResources mTextureCollection;
 	VkCommandPool mCommandPool = VK_NULL_HANDLE;
 	std::vector<VkCommandBuffer> mCommandBuffers;
 	std::vector<SPoVulkanWindowResources> mWindowResourcesVector;

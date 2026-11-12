@@ -82,6 +82,21 @@ namespace NPoReflectionDemo
 		vkCreateSampler(device, &samplerInfo, nullptr, &defaultSampler);
 		trackedResources.mSampler = defaultSampler;
 		SSceneData scene;
+		// the texture inputs are not reflected out remember we have a concrete struct that is manually kept in sync
+		// it should be reflect data => create buffers for apparent types => 
+		// oh wait I see, this is just texture resource upload
+		// so we don't actually reflect that
+		// this is something that from our texture asset pool, we upload separately
+		// then for the reflected data, we assign the texture inputs by user spec to point to the already upload textures.
+		// we could have a lazy load for textures where no textures are loaded until something wants a shader to point at it
+		// alternatively we could lean in to bindless approach where textures are all uploaded ahead of time
+		// then you just only specify pointing.
+		// hmmm. This really just triggers a need for a texture resource management system that will upload textures 
+		// when they are needed and unloads textures when they are no longer needed.
+		// okay this makes sense. so there will be a texture manager that queries the textures folder for textures 
+		// then can provide those as options for the user to select
+		// then when a texture shows up that hasn't been uploaded the texture manager will upload it
+		// 
 		std::array <SPoTextureState, SMaterialData{}.mLayers.size() > textureStates;
 		std::array <SPoTextureResources, SMaterialData{}.mLayers.size() > textureResources;
 		SPoTextureSettings textureSettings;

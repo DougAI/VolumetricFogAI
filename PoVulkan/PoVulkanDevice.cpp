@@ -1278,17 +1278,16 @@ SPoVulkanDeviceState NPoVulkanDeviceBehavior::init(SPoVulkanDeviceResources &out
 
 void NPoVulkanDeviceBehavior::cleanup(SPoVulkanDeviceResources &inOutResources, SPoVulkanDeviceState &inOutState, SPoVulkanDeviceSettings const &settings)
 {
-	NPoMeshBehavior::cleanup(inOutResources.mMesh, inOutState.mMesh, settings.mMesh);
-
-	NPoMeshBehavior::cleanup_collection(inOutResources.mMeshCollection, inOutState.mMeshCollection);
-
-	NPoTextureBehavior::cleanup(inOutResources.mTexture, inOutState.mTexture, settings.mTexture);
 
 	for (size_t i = inOutResources.mWindowResourcesVector.size(); i > 0;)
 	{
 		--i;
 		NPoVulkanDeviceBehavior::close_window(inOutResources, inOutState, settings, inOutState.mWindowStateVector[i].mpWindow);
 	}
+
+	NPoMeshBehavior::cleanup_collection(inOutResources.mMeshCollection, inOutState.mMeshCollection);
+
+	NPoTextureBehavior::cleanup_collection(inOutResources.mTextureCollection, inOutState.mTextureCollection);
 
 	vkDestroyCommandPool(inOutResources.mLogicalDevice, inOutResources.mCommandPool, nullptr);
 
@@ -1372,12 +1371,9 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 
 		create_logical_device(inOutResources.mLogicalDevice, inOutState, settings, inOutState.mQueueFamilyIndices);
 		create_command_pool(inOutResources.mCommandPool, inOutResources.mLogicalDevice, inOutState.mQueueFamilyIndices);
-		inOutState.mTexture = NPoTextureBehavior::init(inOutResources.mTexture, settings.mTexture,
-			inOutResources.mLogicalDevice, inOutState.mPhysicalDevice, inOutResources.mCommandPool, inOutState.mGraphicsQueue, inOutState.mMemoryProperties);
+		inOutState.mTextureCollection = NPoTextureBehavior::init_collection(inOutResources.mTextureCollection, inOutResources.mLogicalDevice, inOutState.mPhysicalDevice, inOutResources.mCommandPool, inOutState.mGraphicsQueue, inOutState.mMemoryProperties);
 		inOutState.mMeshCollection = NPoMeshBehavior::init_collection(inOutResources.mMeshCollection, inOutResources.mLogicalDevice, inOutState.mPhysicalDevice, inOutResources.mCommandPool, inOutState.mGraphicsQueue, inOutState.mMemoryProperties);
 		NPoMeshBehavior::refresh_mesh_asset(inOutResources.mMeshCollection, inOutState.mMeshCollection, settings.mMeshCollection.mMesh.mDefaultPath.c_str());
-		inOutState.mMesh = NPoMeshBehavior::init(inOutResources.mMesh, settings.mMesh, inOutResources.mLogicalDevice, inOutState.mPhysicalDevice, inOutResources.mCommandPool,
-			inOutState.mGraphicsQueue, inOutState.mMemoryProperties);
 		inOutState.mSlang = NPoSlangBehavior::init(inOutResources.mSlang, settings.mSlang, inOutResources.mLogicalDevice);
 		create_pipeline_cache(inOutResources.mCache, inOutResources.mLogicalDevice, settings.mCachePath);
 		
@@ -1397,12 +1393,16 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 
 	// hard coded game objects not a big deal for now we'll figure out the structure later
 	// TODO : Figure out the structure 
+	SPoTextureSettings textureSettingsDefault;
+	SPoTextureResources &defaultTextureResource = NPoTextureBehavior::get_texture_asset(nullptr, inOutResources.mTextureCollection, inOutState.mTextureCollection, textureSettingsDefault.mPath.c_str());
+	VkImageView defaultTextureView = defaultTextureResource.mImageView;
+	VkSampler defaultTextureSampler = defaultTextureResource.mSampler;
 	for (int i = 0; i < windowState.mGameObjects.size(); ++i)
 	{
 		auto pipeline = windowState.mGameObjects[i].mPipeline;
 		windowState.mGameObjects[i] = NPoGameObjectBehavior::init(windowResources.mGameObjects[i], settings.mWindowsSettings.mGameObjects[i],
-			inOutResources.mLogicalDevice, inOutResources.mTexture.mImageView, inOutResources.mTexture.mSampler,
-			layouts, windowResources.mDescriptorPool, state.mMemoryProperties, windowState.mSwapchain.mImageCount);
+			inOutResources.mLogicalDevice, inOutResources.mTextureCollection, inOutState.mTextureCollection,
+			layouts, windowResources.mDescriptorPool, state.mMemoryProperties, windowState.mSwapchain.mImageCount, textureSettingsDefault.mPath.c_str());
 		windowState.mGameObjects[i].mShader = settings.mSlang.mSlangDefaultShader;
 		windowState.mGameObjects[i].mPipeline = NPoVulkanPipelineBehavior::init(windowResources.mGameObjects[i].mPipeline, windowSettings.mPipeline, inOutResources.mCache, inOutResources.mLogicalDevice, windowResources.mDescriptorSetLayout,
 			inOutState.mSlang, inOutResources.mSlang, settings.mSlang.mSlangDefaultShader,
@@ -1441,7 +1441,7 @@ void NPoVulkanDeviceBehavior::close_window(SPoVulkanDeviceResources &inOutResour
 	int const imageCount = windowState.mSwapchain.mImageCount;
 	for (int i = 0; i < windowState.mGameObjects.size(); ++i)
 	{
-		NPoGameObjectBehavior::cleanup(windowResources.mGameObjects[i], windowState.mGameObjects[i], settings.mWindowsSettings.mGameObjects[i]);
+		NPoGameObjectBehavior::cleanup(windowResources.mGameObjects[i], windowState.mGameObjects[i], inOutResources.mTextureCollection, inOutState.mTextureCollection, settings.mWindowsSettings.mGameObjects[i]);
 	}
 
 	NPoVulkanSwapchainBehavior::cleanup(windowResources.mSwapchain, windowState.mSwapchain, settings.mWindowsSettings.mSwapchain);
@@ -1521,6 +1521,15 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 				windowResources.mDescriptorSetLayout, inOutState.mSlang, inOutResources.mSlang,
 				inOutState.mMsaaCount, inOutState.mSurfaceFormat.format, inOutState.mDepthFormat);
 		}
+		glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+		static float sFov = 90.0f;
+		glm::mat4 projection = glm::perspective(glm::radians(sFov), windowState.mSwapchain.mExtent.width / (float)windowState.mSwapchain.mExtent.height, 0.1f, 10.0f);
+		projection[1][1] *= -1.0;
+		for (int i = 0; i < NPoGameObjectBehavior::gk_max_game_objects; ++i)
+		{
+			NPoGameObjectBehavior::update_uniform_buffers(windowResources.mGameObjects[i], windowState.mGameObjects[i], settings.mWindowsSettings.mGameObjects[i], currentFrame, view, projection);
+			NPoGameObjectBehavior::update_texture_resources(windowResources.mGameObjects[i], inOutResources.mTextureCollection, inOutState.mTextureCollection, windowState.mGameObjects[i], settings.mWindowsSettings.mGameObjects[i], currentFrame);
+		}
 		record_dynamic_command_buffer(windowResources.mCommandBuffers[currentFrame], currentFrame,
 			windowResources.mSwapchain.mColorImageView, windowResources.mSwapchain.mSwapchainImageViews[imageIndex], windowResources.mSwapchain.mDepthImageView,
 			windowResources.mSwapchain.mColorImage, windowResources.mSwapchain.mImages[imageIndex], windowResources.mSwapchain.mDepthImage,
@@ -1531,14 +1540,6 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 		NPoGuiBehavior::draw(windowResources.mGui, windowResources.mSwapchain.mImages[imageIndex], windowResources.mSwapchain.mColorImage, windowResources.mSwapchain.mDepthImage,
 			windowResources.mSwapchain.mSwapchainImageViews[imageIndex], windowResources.mSwapchain.mColorImageView, windowResources.mSwapchain.mDepthImageView, windowState.mSwapchain.mExtent, inOutState.mSurfaceFormat.format, inOutState.mDepthFormat, currentFrame);
 
-		glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
-		static float sFov = 90.0f;
-		glm::mat4 projection = glm::perspective(glm::radians(sFov), windowState.mSwapchain.mExtent.width / (float)windowState.mSwapchain.mExtent.height, 0.1f, 10.0f);
-		projection[1][1] *= -1.0;
-		for (int i = 0; i < NPoGameObjectBehavior::gk_max_game_objects; ++i)
-		{
-			NPoGameObjectBehavior::update_uniform_buffers(windowResources.mGameObjects[i], windowState.mGameObjects[i], settings.mWindowsSettings.mGameObjects[i], currentFrame, view, projection);
-		}
 
 		VkSubmitInfo submitInfo{};
 		submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;

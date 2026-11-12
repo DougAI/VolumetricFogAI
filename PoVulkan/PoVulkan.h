@@ -1,7 +1,6 @@
 #pragma once
 
 #include "PoGlfw.h"
-#include "PoVulkanDevice.h"
 
 
 #include <vector>

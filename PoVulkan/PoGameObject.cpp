@@ -60,8 +60,8 @@ namespace NPoGameObjectPrivate
 }
 
 SPoGameObjectState NPoGameObjectBehavior::init(SPoGameObjectResources &outResources, SPoGameObjectSettings const &settings,
-    VkDevice device, VkImageView textureImageView, VkSampler textureSampler, std::vector<VkDescriptorSetLayout> &layouts, VkDescriptorPool descriptorPool,
-    VkPhysicalDeviceMemoryProperties const &memoryProperties, int const numFrames)
+    VkDevice device, SPoTextureCollectionResources &textureCollectionResources, SPoTextureCollectionState &textureCollectionState, std::vector<VkDescriptorSetLayout> &layouts, VkDescriptorPool descriptorPool,
+    VkPhysicalDeviceMemoryProperties const &memoryProperties, int const numFrames, char const *pTexture)
 {
     using namespace NPoGameObjectPrivate;
     SPoGameObjectState state = {};
@@ -84,7 +84,9 @@ SPoGameObjectState NPoGameObjectBehavior::init(SPoGameObjectResources &outResour
             memoryProperties);
         vkMapMemory(device, outResources.mUniformBuffersMemory[i], 0, bufferSize, 0, &(outResources.mUniformBuffersMapped[i]));
     }
-	create_descriptor_sets(outResources.mDescriptorSets, outResources.mUniformBuffers, textureImageView, textureSampler, device, layouts, descriptorPool);
+
+	SPoTextureResources &textureResources = NPoTextureBehavior::init_handle(state.mTexture, textureCollectionResources, textureCollectionState, numFrames, pTexture);
+	create_descriptor_sets(outResources.mDescriptorSets, outResources.mUniformBuffers, textureResources.mImageView, textureResources.mSampler, device, layouts, descriptorPool);
     return state;
 }
 
@@ -114,13 +116,41 @@ void NPoGameObjectBehavior::update_uniform_buffers(SPoGameObjectResources &resou
 	memcpy(resources.mUniformBuffersMapped[frameIndex], &ubo, sizeof(ubo));
 }
 
-void NPoGameObjectBehavior::cleanup(SPoGameObjectResources &inOutResources, SPoGameObjectState &inOutState, SPoGameObjectSettings const &settings)
+
+void NPoGameObjectBehavior::update_texture_resources(SPoGameObjectResources &resources, SPoTextureCollectionResources &textureCollectionResources, SPoTextureCollectionState &textureCollectionState, SPoGameObjectState &inOutState, SPoGameObjectSettings const &settings,
+	int const frameIndex)
 {
+	SPoTextureResources *pTextureResources;
+	bool const isChanged = NPoTextureBehavior::refresh_handle_frame(inOutState.mTexture, &pTextureResources, textureCollectionResources, textureCollectionState, frameIndex);
+	SPoTextureResources &textureResources = *pTextureResources;
+	if (isChanged)
+	{
+		std::vector<VkDescriptorSet> &descriptorSets = resources.mDescriptorSets;
+		VkDescriptorImageInfo imageInfo{};
+		imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		imageInfo.imageView = textureResources.mImageView;
+		imageInfo.sampler = textureResources.mSampler;
+		std::array<VkWriteDescriptorSet, 1> descriptorWrites{};
+		descriptorWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		descriptorWrites[0].dstSet = descriptorSets[frameIndex];
+		descriptorWrites[0].dstBinding = 1;
+		descriptorWrites[0].dstArrayElement = 0;
+		descriptorWrites[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		descriptorWrites[0].descriptorCount = 1;
+		descriptorWrites[0].pImageInfo = &imageInfo;
+		vkUpdateDescriptorSets(inOutState.mDevice, static_cast<uint32_t>(descriptorWrites.size()), descriptorWrites.data(), 0, nullptr);
+	}
+}
+
+void NPoGameObjectBehavior::cleanup(SPoGameObjectResources &inOutResources, SPoGameObjectState &inOutState, SPoTextureCollectionResources &textureCollectionResources, SPoTextureCollectionState &textureCollectionState, SPoGameObjectSettings const &settings)
+{
+	NPoTextureBehavior::cleanup_handle(inOutState.mTexture, textureCollectionResources, textureCollectionState);
     for (int i = 0; i < inOutResources.mUniformBuffers.size(); ++i)
     {
         vkDestroyBuffer(inOutState.mDevice, inOutResources.mUniformBuffers[i], nullptr);
         vkFreeMemory(inOutState.mDevice, inOutResources.mUniformBuffersMemory[i], nullptr);
     }
+	// TODO : Fix this attrocity *relates to keeping track of the old mesh and old shader so that it can be refereced later in vulkan window cleanup
     /*inOutResources = {};
     inOutState = {};*/
 }

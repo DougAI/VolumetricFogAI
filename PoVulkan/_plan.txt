@@ -21,8 +21,27 @@ Goals : I want to be able to load a new shader in,
 [x] Print out parameters and their info as a hierarchy
 Will have to change how reflection data is mapped...
 	will probably have to extract full tree of parameters with names and types accordingly.
-[] build that tree
+[x] build that tree
 - info needed will be BindingType, name, link to next node, 
+
+===========SIDE QUEST=============
+Build out texture management so that they can be queried for gui and then assign the appropriate texture
+
+1) [x] Put together texture management system akin to the other resource management systems
+- e.g. track changes to texture refresh them when needed
+- for this step will just auto upload all textures 
+2) Keep track of texture usage and only upload once it's going to be in use. Then unload when not in use.
+- add a reference counter to the texture state, *can I use a single one for all frames in flight?
+- gameobjects that refer to textures, they'll need to have the collection passed to them directly for initialization, cleanup, and setting of texture
+- this also means that gameobjects will always have to lazy set their texture
+- and also keep track of the set texture for each frame in flight
+
+==================================
+
+
+struct for texture sampler
+
+
 
 2) 
 

@@ -152,6 +152,7 @@ copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang-compiler.dll" "$(
     <ClCompile Include="PoMesh.cpp" />
     <ClCompile Include="PoSlang.cpp" />
     <ClCompile Include="PoTexture.cpp" />
+    <ClCompile Include="PoTextureHandle.cpp" />
     <ClCompile Include="PoVulkan.cpp" />
     <ClCompile Include="PoVulkanDevice.cpp" />
     <ClCompile Include="PoVulkanPipeline.cpp" />
@@ -186,6 +187,7 @@ copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang-compiler.dll" "$(
     <ClInclude Include="PoSlang.h" />
     <ClInclude Include="PoSlangPipelineLayoutBuilder.h" />
     <ClInclude Include="PoTexture.h" />
+    <ClInclude Include="PoTextureHandle.h" />
     <ClInclude Include="PoVulkan.h" />
     <ClInclude Include="PoVulkanDevice.h" />
     <ClInclude Include="PoVulkanPipeline.h" />

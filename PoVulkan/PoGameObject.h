@@ -4,8 +4,11 @@
 #include "PoGlfw.h"
 #include "PoTransform.h"
 #include "PoVulkanPipeline.h"
+#include "PoTextureHandle.h"
 
 #include <string>
+struct SPoTextureCollectionResources; 
+struct SPoTextureCollectionState;
 
 /// <summary>
 /// This is temporary. Will remove this in favor of something like a draw call structure
@@ -23,6 +26,7 @@ struct SPoGameObjectState
 	// this is used to help identify which group it renders with
 	std::string mModel;
 	std::string mShader;
+	SPoTextureHandle mTexture;
 	SPoVulkanPipelineState mPipeline;
 };
 
@@ -40,12 +44,16 @@ namespace NPoGameObjectBehavior
 {
 	size_t const gk_max_game_objects = 10;
 	SPoGameObjectState init(SPoGameObjectResources &outResources, SPoGameObjectSettings const &settings,
-		VkDevice device, VkImageView textureImageView, VkSampler textureSampler, std::vector<VkDescriptorSetLayout> &layouts, VkDescriptorPool descriptorPool,
-		VkPhysicalDeviceMemoryProperties const &memoryProperties, int const numFrames);
+		VkDevice device, SPoTextureCollectionResources &textureCollectionResources, SPoTextureCollectionState &textureCollectionState, 
+		std::vector<VkDescriptorSetLayout> &layouts, VkDescriptorPool descriptorPool,
+		VkPhysicalDeviceMemoryProperties const &memoryProperties, int const numFrames, char const *pTexture);
 
 	void update_uniform_buffers(SPoGameObjectResources &resources, SPoGameObjectState const &state, SPoGameObjectSettings const &settings,
 		int const frameIndex, glm::mat4 const &view, glm::mat4 const &projection);
 
-	void cleanup(SPoGameObjectResources &inOutResources, SPoGameObjectState &inOutState, SPoGameObjectSettings const &settings);
+	void update_texture_resources(SPoGameObjectResources &resources, SPoTextureCollectionResources &textureCollectionResources, SPoTextureCollectionState &textureCollectionState, SPoGameObjectState &inOutState, SPoGameObjectSettings const &settings,
+		int const frameIndex);
+
+	void cleanup(SPoGameObjectResources &inOutResources, SPoGameObjectState &inOutState, SPoTextureCollectionResources &textureCollectionResources, SPoTextureCollectionState &textureCollectionState, SPoGameObjectSettings const &settings);
 
 }
