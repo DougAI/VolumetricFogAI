@@ -14,6 +14,9 @@ set FLAGS=-target spirv -profile spirv_1_5 -O2 -matrix-layout-column-major
 "%SLANGC%" shadow_depth.slang -entry vsMain -stage vertex %FLAGS% -o shadow_depth.vs.spv || goto :fail
 "%SLANGC%" debug_view.slang -entry vsMain -stage vertex %FLAGS% -o debug_view.vs.spv || goto :fail
 "%SLANGC%" debug_view.slang -entry fsMain -stage fragment %FLAGS% -o debug_view.fs.spv || goto :fail
+"%SLANGC%" fog_raymarch.slang -entry csNoisy -stage compute %FLAGS% -o fog_raymarch_noisy.cs.spv || goto :fail
+"%SLANGC%" fog_raymarch.slang -entry csReference -stage compute %FLAGS% -o fog_raymarch_reference.cs.spv || goto :fail
+"%SLANGC%" fog_composite.slang -entry csComposite -stage compute %FLAGS% -o fog_composite.cs.spv || goto :fail
 
 popd
 echo [fog shaders] compiled

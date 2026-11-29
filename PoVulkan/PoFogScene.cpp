@@ -3,8 +3,11 @@
 #include "PoMesh.h"
 
 #include "imgui.h"
+#include <stb_image.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -16,6 +19,17 @@ namespace NPoFogScenePrivate
 	// ---------------------------------------------------------------------------------------------
 	// small helpers
 	// ---------------------------------------------------------------------------------------------
+	std::string get_env(char const *pName)
+	{
+		char buffer[256] = {};
+		size_t length = 0;
+		if (getenv_s(&length, buffer, sizeof(buffer), pName) != 0)
+		{
+			return {};
+		}
+		return std::string(buffer);
+	}
+
 	std::vector<char> read_binary(std::string const &path)
 	{
 		std::ifstream file(path, std::ios::ate | std::ios::binary);
@@ -60,6 +74,32 @@ namespace NPoFogScenePrivate
 		inOutImage = {};
 	}
 
+	void create_mapped_buffers(std::vector<VkBuffer> &outBuffers, std::vector<VkDeviceMemory> &outMemory, std::vector<void *> &outMapped,
+		VkDevice device, VkPhysicalDeviceMemoryProperties const &memoryProperties, VkDeviceSize size, uint32_t count)
+	{
+		outBuffers.resize(count);
+		outMemory.resize(count);
+		outMapped.resize(count);
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			NPoVulkanDeviceBehavior::create_buffer(outBuffers[i], outMemory[i], device, size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, memoryProperties);
+			vkMapMemory(device, outMemory[i], 0, size, 0, &outMapped[i]);
+		}
+	}
+
+	void destroy_mapped_buffers(std::vector<VkBuffer> &inOutBuffers, std::vector<VkDeviceMemory> &inOutMemory, VkDevice device)
+	{
+		for (size_t i = 0; i < inOutBuffers.size(); ++i)
+		{
+			vkUnmapMemory(device, inOutMemory[i]);
+			vkDestroyBuffer(device, inOutBuffers[i], nullptr);
+			vkFreeMemory(device, inOutMemory[i], nullptr);
+		}
+		inOutBuffers.clear();
+		inOutMemory.clear();
+	}
+
 	VkImageMemoryBarrier2 image_barrier(VkImage image, VkImageAspectFlags aspect,
 		VkImageLayout oldLayout, VkImageLayout newLayout,
 		VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
@@ -89,14 +129,16 @@ namespace NPoFogScenePrivate
 		vkCmdPipelineBarrier2(cmd, &dependency);
 	}
 
-	// Readers of the scene inputs: the debug view (fragment) and the fog passes (compute).
-	constexpr VkPipelineStageFlags2 gk_reader_stages = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+	// Readers of the scene inputs: the present/debug pass (fragment), the fog passes (compute) and capture (copy).
+	constexpr VkPipelineStageFlags2 gk_reader_stages = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT;
+	constexpr VkAccessFlags2 gk_reader_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT;
 	// Depth/stencil resolves of a render pass are performed in COLOR_ATTACHMENT_OUTPUT with
 	// COLOR_ATTACHMENT_WRITE access; the depth attachment itself is written in the fragment test stages.
 	constexpr VkPipelineStageFlags2 gk_depth_writer_stages = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
 		VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
 	constexpr VkAccessFlags2 gk_depth_writer_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
 		VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+	constexpr VkAccessFlags2 gk_color_attachment_access = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
 
 	VkCommandBuffer begin_one_time(VkDevice device, VkCommandPool pool)
 	{
@@ -123,6 +165,193 @@ namespace NPoFogScenePrivate
 		vkFreeCommandBuffers(device, pool, 1, &cmd);
 	}
 
+	VkExtent2D parse_resolution(std::string const &text)
+	{
+		unsigned w = 0, h = 0;
+		if (sscanf_s(text.c_str(), "%ux%u", &w, &h) == 2 && w >= 16 && h >= 16)
+		{
+			return { w, h };
+		}
+		return { 0, 0 };
+	}
+
+	VkSampleCountFlagBits to_sample_count(int samples, VkSampleCountFlagBits maxSamples)
+	{
+		int clamped = std::max(1, std::min(samples, static_cast<int>(maxSamples)));
+		int pow2 = 1;
+		while (pow2 * 2 <= clamped) pow2 *= 2;
+		return static_cast<VkSampleCountFlagBits>(pow2);
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// blue noise (128x128 R8, generated offline by tools/gen_blue_noise.py)
+	// ---------------------------------------------------------------------------------------------
+	void load_blue_noise(SPoFogImage &outImage, SPoFogSceneSettings const &settings, VkDevice device,
+		VkPhysicalDeviceMemoryProperties const &memoryProperties, VkCommandPool commandPool, VkQueue queue)
+	{
+		int w = 0, h = 0, channels = 0;
+		stbi_uc *pPixels = stbi_load(settings.mBlueNoisePath, &w, &h, &channels, 1);
+		if (pPixels == nullptr)
+		{
+			throw std::runtime_error(std::string("fog: failed to load blue noise ") + settings.mBlueNoisePath + " (run tools/gen_blue_noise.py)");
+		}
+		VkDeviceSize const size = static_cast<VkDeviceSize>(w) * h;
+		VkBuffer staging = VK_NULL_HANDLE;
+		VkDeviceMemory stagingMemory = VK_NULL_HANDLE;
+		NPoVulkanDeviceBehavior::create_buffer(staging, stagingMemory, device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, memoryProperties);
+		void *pMapped = nullptr;
+		vkMapMemory(device, stagingMemory, 0, size, 0, &pMapped);
+		std::memcpy(pMapped, pPixels, static_cast<size_t>(size));
+		vkUnmapMemory(device, stagingMemory);
+		stbi_image_free(pPixels);
+
+		create_fog_image(outImage, device, memoryProperties, w, h, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_R8_UNORM,
+			VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+		VkCommandBuffer cmd = begin_one_time(device, commandPool);
+		VkImageMemoryBarrier2 toTransfer = image_barrier(outImage.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
+			VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+		submit_barriers(cmd, &toTransfer, 1);
+		VkBufferImageCopy region{};
+		region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+		region.imageExtent = { static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1 };
+		vkCmdCopyBufferToImage(cmd, staging, outImage.mImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+		VkImageMemoryBarrier2 toRead = image_barrier(outImage.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
+			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+		submit_barriers(cmd, &toRead, 1);
+		end_one_time(cmd, device, commandPool, queue);
+		vkDestroyBuffer(device, staging, nullptr);
+		vkFreeMemory(device, stagingMemory, nullptr);
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// tileable fbm noise volume (64^3 R8). Value noise on a periodic lattice: octave o has
+	// 4 * 2^o cells across the tile, so the volume wraps seamlessly with a REPEAT sampler.
+	// Baking replaces ~24 hashes per octave per ray-march step with one trilinear fetch.
+	// ---------------------------------------------------------------------------------------------
+	uint32_t lattice_hash(int x, int y, int z, int period, uint32_t seed)
+	{
+		x = ((x % period) + period) % period;
+		y = ((y % period) + period) % period;
+		z = ((z % period) + period) % period;
+		uint32_t h = static_cast<uint32_t>(x) * 73856093u ^ static_cast<uint32_t>(y) * 19349663u ^ static_cast<uint32_t>(z) * 83492791u ^ seed * 2654435761u;
+		h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+		return h;
+	}
+
+	float periodic_value_noise(float x, float y, float z, int period, uint32_t seed)
+	{
+		int const ix = static_cast<int>(std::floor(x));
+		int const iy = static_cast<int>(std::floor(y));
+		int const iz = static_cast<int>(std::floor(z));
+		float const fx = x - ix, fy = y - iy, fz = z - iz;
+		auto smooth = [](float t) { return t * t * (3.0f - 2.0f * t); };
+		float const ux = smooth(fx), uy = smooth(fy), uz = smooth(fz);
+		auto v = [&](int dx, int dy, int dz) { return (lattice_hash(ix + dx, iy + dy, iz + dz, period, seed) >> 8) * (1.0f / 16777216.0f); };
+		auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+		float const x00 = lerp(v(0, 0, 0), v(1, 0, 0), ux);
+		float const x10 = lerp(v(0, 1, 0), v(1, 1, 0), ux);
+		float const x01 = lerp(v(0, 0, 1), v(1, 0, 1), ux);
+		float const x11 = lerp(v(0, 1, 1), v(1, 1, 1), ux);
+		return lerp(lerp(x00, x10, uy), lerp(x01, x11, uy), uz);
+	}
+
+	uint32_t find_memory_type(VkPhysicalDeviceMemoryProperties const &memoryProperties, uint32_t typeFilter, VkMemoryPropertyFlags properties)
+	{
+		for (uint32_t i = 0; i < memoryProperties.memoryTypeCount; ++i)
+		{
+			if ((typeFilter & (1u << i)) && (memoryProperties.memoryTypes[i].propertyFlags & properties) == properties)
+			{
+				return i;
+			}
+		}
+		throw std::runtime_error("fog: no suitable memory type");
+	}
+
+	void bake_noise_volume(SPoFogImage &outImage, VkDevice device, VkPhysicalDeviceMemoryProperties const &memoryProperties,
+		VkCommandPool commandPool, VkQueue queue)
+	{
+		constexpr int size = 64;
+		constexpr int octaves = 3;
+		std::vector<uint8_t> voxels(static_cast<size_t>(size) * size * size);
+		for (int z = 0; z < size; ++z)
+		{
+			for (int y = 0; y < size; ++y)
+			{
+				for (int x = 0; x < size; ++x)
+				{
+					float sum = 0.0f;
+					float amplitude = 0.5f;
+					for (int octave = 0; octave < octaves; ++octave)
+					{
+						int const period = 4 << octave; // lattice cells across the tile
+						float const scale = static_cast<float>(period) / size;
+						sum += amplitude * periodic_value_noise(x * scale, y * scale, z * scale, period, 17u + octave);
+						amplitude *= 0.5f;
+					}
+					float const value = std::clamp(sum / 0.875f, 0.0f, 1.0f);
+					voxels[(static_cast<size_t>(z) * size + y) * size + x] = static_cast<uint8_t>(value * 255.0f + 0.5f);
+				}
+			}
+		}
+
+		VkImageCreateInfo imageInfo{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+		imageInfo.imageType = VK_IMAGE_TYPE_3D;
+		imageInfo.format = VK_FORMAT_R8_UNORM;
+		imageInfo.extent = { static_cast<uint32_t>(size), static_cast<uint32_t>(size), static_cast<uint32_t>(size) };
+		imageInfo.mipLevels = 1;
+		imageInfo.arrayLayers = 1;
+		imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+		imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+		imageInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+		imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		if (vkCreateImage(device, &imageInfo, nullptr, &outImage.mImage) != VK_SUCCESS)
+		{
+			throw std::runtime_error("fog: failed to create noise volume");
+		}
+		VkMemoryRequirements requirements;
+		vkGetImageMemoryRequirements(device, outImage.mImage, &requirements);
+		VkMemoryAllocateInfo alloc{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+		alloc.allocationSize = requirements.size;
+		alloc.memoryTypeIndex = find_memory_type(memoryProperties, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+		vkAllocateMemory(device, &alloc, nullptr, &outImage.mMemory);
+		vkBindImageMemory(device, outImage.mImage, outImage.mMemory, 0);
+		VkImageViewCreateInfo viewInfo{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+		viewInfo.image = outImage.mImage;
+		viewInfo.viewType = VK_IMAGE_VIEW_TYPE_3D;
+		viewInfo.format = VK_FORMAT_R8_UNORM;
+		viewInfo.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+		vkCreateImageView(device, &viewInfo, nullptr, &outImage.mView);
+
+		VkBuffer staging = VK_NULL_HANDLE;
+		VkDeviceMemory stagingMemory = VK_NULL_HANDLE;
+		NPoVulkanDeviceBehavior::create_buffer(staging, stagingMemory, device, voxels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, memoryProperties);
+		void *pMapped = nullptr;
+		vkMapMemory(device, stagingMemory, 0, voxels.size(), 0, &pMapped);
+		std::memcpy(pMapped, voxels.data(), voxels.size());
+		vkUnmapMemory(device, stagingMemory);
+
+		VkCommandBuffer cmd = begin_one_time(device, commandPool);
+		VkImageMemoryBarrier2 toTransfer = image_barrier(outImage.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
+			VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+		submit_barriers(cmd, &toTransfer, 1);
+		VkBufferImageCopy region{};
+		region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+		region.imageExtent = imageInfo.extent;
+		vkCmdCopyBufferToImage(cmd, staging, outImage.mImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+		VkImageMemoryBarrier2 toRead = image_barrier(outImage.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
+			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+		submit_barriers(cmd, &toRead, 1);
+		end_one_time(cmd, device, commandPool, queue);
+		vkDestroyBuffer(device, staging, nullptr);
+		vkFreeMemory(device, stagingMemory, nullptr);
+	}
+
 	// ---------------------------------------------------------------------------------------------
 	// size-dependent targets
 	// ---------------------------------------------------------------------------------------------
@@ -134,21 +363,33 @@ namespace NPoFogScenePrivate
 		inOutState.mHalfExtent = { std::max(1u, (w + 1) / 2), std::max(1u, (h + 1) / 2) };
 		uint32_t const hw = inOutState.mHalfExtent.width;
 		uint32_t const hh = inOutState.mHalfExtent.height;
+		bool const msaa = inOutState.mSceneMsaa != VK_SAMPLE_COUNT_1_BIT;
+		VkImageUsageFlags const transfer = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
-		VkImageUsageFlags const depthUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-		for (SPoFogImage &depth : inOutResources.mDepth)
+		if (msaa)
 		{
-			create_fog_image(depth, device, memoryProperties, w, h, VK_SAMPLE_COUNT_1_BIT, inOutState.mDepthFormat, depthUsage, VK_IMAGE_ASPECT_DEPTH_BIT);
-		}
-		if (inOutState.mMsaa != VK_SAMPLE_COUNT_1_BIT)
-		{
-			create_fog_image(inOutResources.mMotionMsaa, device, memoryProperties, w, h, inOutState.mMsaa, settings.mMotionFormat,
+			create_fog_image(inOutResources.mSceneColorMsaa, device, memoryProperties, w, h, inOutState.mSceneMsaa, gk_po_scene_color_format,
+				VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+			create_fog_image(inOutResources.mDepthMsaa, device, memoryProperties, w, h, inOutState.mSceneMsaa, inOutState.mDepthFormat,
+				VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+			create_fog_image(inOutResources.mMotionMsaa, device, memoryProperties, w, h, inOutState.mSceneMsaa, settings.mMotionFormat,
 				VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
 		}
+		create_fog_image(inOutResources.mSceneColor, device, memoryProperties, w, h, VK_SAMPLE_COUNT_1_BIT, gk_po_scene_color_format,
+			VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | transfer, VK_IMAGE_ASPECT_COLOR_BIT);
+		for (SPoFogImage &depth : inOutResources.mDepth)
+		{
+			create_fog_image(depth, device, memoryProperties, w, h, VK_SAMPLE_COUNT_1_BIT, inOutState.mDepthFormat,
+				VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | transfer, VK_IMAGE_ASPECT_DEPTH_BIT);
+		}
 		create_fog_image(inOutResources.mMotion, device, memoryProperties, w, h, VK_SAMPLE_COUNT_1_BIT, settings.mMotionFormat,
-			VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+			VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | transfer, VK_IMAGE_ASPECT_COLOR_BIT);
+		create_fog_image(inOutResources.mFinal, device, memoryProperties, w, h, VK_SAMPLE_COUNT_1_BIT, gk_po_scene_color_format,
+			VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | transfer, VK_IMAGE_ASPECT_COLOR_BIT);
+		create_fog_image(inOutResources.mReferenceAccum, device, memoryProperties, w, h, VK_SAMPLE_COUNT_1_BIT, settings.mReferenceFormat,
+			VK_IMAGE_USAGE_STORAGE_BIT | transfer, VK_IMAGE_ASPECT_COLOR_BIT);
 
-		VkImageUsageFlags const halfUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+		VkImageUsageFlags const halfUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | transfer;
 		create_fog_image(inOutResources.mFogNoisy, device, memoryProperties, hw, hh, VK_SAMPLE_COUNT_1_BIT, settings.mHalfResFormat, halfUsage, VK_IMAGE_ASPECT_COLOR_BIT);
 		for (SPoFogImage &image : inOutResources.mHistory)
 		{
@@ -159,7 +400,9 @@ namespace NPoFogScenePrivate
 			create_fog_image(image, device, memoryProperties, hw, hh, VK_SAMPLE_COUNT_1_BIT, settings.mHalfResFormat, halfUsage, VK_IMAGE_ASPECT_COLOR_BIT);
 		}
 
-		// Initial contents + layouts: depth = 1 (far), motion = 0, half-res = 0 (GENERAL).
+		// Initial contents + steady-state layouts:
+		//   sampled-only images  -> SHADER_READ_ONLY_OPTIMAL (depth = far, colour/motion = 0)
+		//   storage images       -> GENERAL (0)
 		VkCommandBuffer cmd = begin_one_time(device, commandPool);
 		std::vector<VkImageMemoryBarrier2> toTransfer;
 		std::vector<VkImageMemoryBarrier2> toFinal;
@@ -169,10 +412,14 @@ namespace NPoFogScenePrivate
 					VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT));
 				toFinal.push_back(image_barrier(image, aspect, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, finalLayout,
 					VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, gk_reader_stages,
-					VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT));
+					gk_reader_access | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT));
 			};
+		std::vector<VkImage> colorImages;
 		for (SPoFogImage &depth : inOutResources.mDepth) add(depth.mImage, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		add(inOutResources.mSceneColor.mImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 		add(inOutResources.mMotion.mImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		add(inOutResources.mFinal.mImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL);
+		add(inOutResources.mReferenceAccum.mImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL);
 		add(inOutResources.mFogNoisy.mImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL);
 		for (SPoFogImage &image : inOutResources.mHistory) add(image.mImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL);
 		for (SPoFogImage &image : inOutResources.mHidden) add(image.mImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL);
@@ -182,65 +429,198 @@ namespace NPoFogScenePrivate
 		VkImageSubresourceRange const depthRange{ VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
 		VkClearDepthStencilValue const farDepth{ 1.0f, 0 };
 		VkClearColorValue const zero{ { 0.0f, 0.0f, 0.0f, 0.0f } };
-		for (SPoFogImage &depth : inOutResources.mDepth)
+		for (VkImageMemoryBarrier2 const &barrier : toTransfer)
 		{
-			vkCmdClearDepthStencilImage(cmd, depth.mImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &farDepth, 1, &depthRange);
+			if (barrier.subresourceRange.aspectMask == VK_IMAGE_ASPECT_DEPTH_BIT)
+			{
+				vkCmdClearDepthStencilImage(cmd, barrier.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &farDepth, 1, &depthRange);
+			}
+			else
+			{
+				vkCmdClearColorImage(cmd, barrier.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &colorRange);
+			}
 		}
-		vkCmdClearColorImage(cmd, inOutResources.mMotion.mImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &colorRange);
-		vkCmdClearColorImage(cmd, inOutResources.mFogNoisy.mImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &colorRange);
-		for (SPoFogImage &image : inOutResources.mHistory) vkCmdClearColorImage(cmd, image.mImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &colorRange);
-		for (SPoFogImage &image : inOutResources.mHidden) vkCmdClearColorImage(cmd, image.mImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &colorRange);
-
 		submit_barriers(cmd, toFinal.data(), static_cast<uint32_t>(toFinal.size()));
 		end_one_time(cmd, device, commandPool, queue);
 
 		inOutState.mHistoryValid = false;
 		inOutState.mHasPrevViewProj = false;
+		inOutState.mReferenceSamples = 0;
 	}
 
 	void destroy_sized_targets(SPoFogSceneResources &inOutResources, VkDevice device)
 	{
+		destroy_fog_image(inOutResources.mSceneColorMsaa, device);
+		destroy_fog_image(inOutResources.mSceneColor, device);
+		destroy_fog_image(inOutResources.mDepthMsaa, device);
 		for (SPoFogImage &depth : inOutResources.mDepth) destroy_fog_image(depth, device);
 		destroy_fog_image(inOutResources.mMotionMsaa, device);
 		destroy_fog_image(inOutResources.mMotion, device);
+		destroy_fog_image(inOutResources.mFinal, device);
+		destroy_fog_image(inOutResources.mReferenceAccum, device);
 		destroy_fog_image(inOutResources.mFogNoisy, device);
 		for (SPoFogImage &image : inOutResources.mHistory) destroy_fog_image(image, device);
 		for (SPoFogImage &image : inOutResources.mHidden) destroy_fog_image(image, device);
 	}
 
-	void write_debug_sets(SPoFogSceneResources &inOutResources, VkDevice device)
+	// ---------------------------------------------------------------------------------------------
+	// descriptors
+	// ---------------------------------------------------------------------------------------------
+	VkDescriptorSetLayout create_set_layout(VkDevice device, std::vector<std::pair<VkDescriptorType, VkShaderStageFlags>> const &bindings)
 	{
-		std::array<VkDescriptorImageInfo, 4> infos{};
-		infos[0] = { inOutResources.mPointSampler, inOutResources.mDepth[0].mView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-		infos[1] = { inOutResources.mPointSampler, inOutResources.mDepth[1].mView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-		infos[2] = { inOutResources.mPointSampler, inOutResources.mMotion.mView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-		infos[3] = { inOutResources.mPointSampler, inOutResources.mShadowMap.mView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-		std::array<VkWriteDescriptorSet, 4> writes{};
-		for (size_t i = 0; i < writes.size(); ++i)
+		std::vector<VkDescriptorSetLayoutBinding> vkBindings(bindings.size());
+		for (size_t i = 0; i < bindings.size(); ++i)
 		{
-			writes[i] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
-			writes[i].dstSet = inOutResources.mDebugSets[i];
-			writes[i].dstBinding = 0;
-			writes[i].descriptorCount = 1;
-			writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			writes[i].pImageInfo = &infos[i];
+			vkBindings[i].binding = static_cast<uint32_t>(i);
+			vkBindings[i].descriptorType = bindings[i].first;
+			vkBindings[i].descriptorCount = 1;
+			vkBindings[i].stageFlags = bindings[i].second;
 		}
-		vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+		VkDescriptorSetLayoutCreateInfo info{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+		info.bindingCount = static_cast<uint32_t>(vkBindings.size());
+		info.pBindings = vkBindings.data();
+		VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+		if (vkCreateDescriptorSetLayout(device, &info, nullptr, &layout) != VK_SUCCESS)
+		{
+			throw std::runtime_error("fog: failed to create descriptor set layout");
+		}
+		return layout;
+	}
+
+	VkPipelineLayout create_pipeline_layout(VkDevice device, VkDescriptorSetLayout setLayout, VkShaderStageFlags pushStages, uint32_t pushSize)
+	{
+		VkPushConstantRange push{ pushStages, 0, pushSize };
+		VkPipelineLayoutCreateInfo info{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+		info.setLayoutCount = setLayout != VK_NULL_HANDLE ? 1u : 0u;
+		info.pSetLayouts = &setLayout;
+		info.pushConstantRangeCount = pushSize > 0 ? 1u : 0u;
+		info.pPushConstantRanges = &push;
+		VkPipelineLayout layout = VK_NULL_HANDLE;
+		if (vkCreatePipelineLayout(device, &info, nullptr, &layout) != VK_SUCCESS)
+		{
+			throw std::runtime_error("fog: failed to create pipeline layout");
+		}
+		return layout;
+	}
+
+	VkPipeline create_compute_pipeline(VkDevice device, VkPipelineCache cache, VkPipelineLayout layout, std::string const &spvPath)
+	{
+		VkShaderModule module = load_shader(device, spvPath);
+		VkComputePipelineCreateInfo info{ VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
+		info.stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, module, "main", nullptr };
+		info.layout = layout;
+		VkPipeline pipeline = VK_NULL_HANDLE;
+		VkResult const result = vkCreateComputePipelines(device, cache, 1, &info, nullptr, &pipeline);
+		vkDestroyShaderModule(device, module, nullptr);
+		if (result != VK_SUCCESS)
+		{
+			throw std::runtime_error("fog: failed to create compute pipeline " + spvPath);
+		}
+		return pipeline;
+	}
+
+	VkDescriptorImageInfo image_info(VkSampler sampler, VkImageView view, VkImageLayout layout)
+	{
+		return VkDescriptorImageInfo{ sampler, view, layout };
+	}
+
+	VkWriteDescriptorSet write_image(VkDescriptorSet set, uint32_t binding, VkDescriptorType type, VkDescriptorImageInfo const *pInfo)
+	{
+		VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+		write.dstSet = set;
+		write.dstBinding = binding;
+		write.descriptorCount = 1;
+		write.descriptorType = type;
+		write.pImageInfo = pInfo;
+		return write;
+	}
+
+	VkWriteDescriptorSet write_buffer(VkDescriptorSet set, uint32_t binding, VkDescriptorBufferInfo const *pInfo)
+	{
+		VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+		write.dstSet = set;
+		write.dstBinding = binding;
+		write.descriptorCount = 1;
+		write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+		write.pBufferInfo = pInfo;
+		return write;
+	}
+
+	void write_descriptor_sets(SPoFogSceneResources &inOutResources, SPoFogSceneState const &state, VkDevice device)
+	{
+		VkImageLayout const ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		VkImageLayout const general = VK_IMAGE_LAYOUT_GENERAL;
+		constexpr VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		constexpr VkDescriptorType storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+
+		// fog ray march: [slot * 2 + parity]
+		for (uint32_t slot = 0; slot < state.mFramesInFlight; ++slot)
+		{
+			for (uint32_t parity = 0; parity < 2; ++parity)
+			{
+				VkDescriptorSet set = inOutResources.mFogSets[slot * 2 + parity];
+				VkDescriptorImageInfo depth = image_info(inOutResources.mPointSampler, inOutResources.mDepth[parity].mView, ro);
+				VkDescriptorImageInfo shadow = image_info(inOutResources.mPointSampler, inOutResources.mShadowMap.mView, ro);
+				VkDescriptorBufferInfo lightUbo{ inOutResources.mLightUbo[slot], 0, sizeof(SPoFogLightUbo) };
+				VkDescriptorBufferInfo frameUbo{ inOutResources.mFrameUbo[slot], 0, sizeof(SPoFogFrameUbo) };
+				VkDescriptorImageInfo blue = image_info(inOutResources.mPointSampler, inOutResources.mBlueNoise.mView, ro);
+				VkDescriptorImageInfo noisy = image_info(VK_NULL_HANDLE, inOutResources.mFogNoisy.mView, general);
+				VkDescriptorImageInfo accum = image_info(VK_NULL_HANDLE, inOutResources.mReferenceAccum.mView, general);
+				VkDescriptorImageInfo noiseVolume = image_info(inOutResources.mRepeatSampler, inOutResources.mNoiseVolume.mView, ro);
+				std::array<VkWriteDescriptorSet, 8> writes = {
+					write_image(set, 0, sampled, &depth),
+					write_image(set, 1, sampled, &shadow),
+					write_buffer(set, 2, &lightUbo),
+					write_buffer(set, 3, &frameUbo),
+					write_image(set, 4, sampled, &blue),
+					write_image(set, 5, storage, &noisy),
+					write_image(set, 6, storage, &accum),
+					write_image(set, 7, sampled, &noiseVolume),
+				};
+				vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+			}
+		}
+
+		// composite
+		{
+			VkDescriptorImageInfo scene = image_info(inOutResources.mPointSampler, inOutResources.mSceneColor.mView, ro);
+			VkDescriptorImageInfo fog = image_info(inOutResources.mLinearSampler, inOutResources.mFogNoisy.mView, general);
+			VkDescriptorImageInfo accum = image_info(VK_NULL_HANDLE, inOutResources.mReferenceAccum.mView, general);
+			VkDescriptorImageInfo final = image_info(VK_NULL_HANDLE, inOutResources.mFinal.mView, general);
+			std::array<VkWriteDescriptorSet, 4> writes = {
+				write_image(inOutResources.mCompositeSet, 0, sampled, &scene),
+				write_image(inOutResources.mCompositeSet, 1, sampled, &fog),
+				write_image(inOutResources.mCompositeSet, 2, storage, &accum),
+				write_image(inOutResources.mCompositeSet, 3, storage, &final),
+			};
+			vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+		}
+
+		// present / debug: final, depth0, depth1, motion, shadow, fogNoisy
+		{
+			std::array<VkDescriptorImageInfo, 6> infos = {
+				image_info(inOutResources.mLinearSampler, inOutResources.mFinal.mView, general),
+				image_info(inOutResources.mPointSampler, inOutResources.mDepth[0].mView, ro),
+				image_info(inOutResources.mPointSampler, inOutResources.mDepth[1].mView, ro),
+				image_info(inOutResources.mPointSampler, inOutResources.mMotion.mView, ro),
+				image_info(inOutResources.mLinearSampler, inOutResources.mShadowMap.mView, ro),
+				image_info(inOutResources.mPointSampler, inOutResources.mFogNoisy.mView, general),
+			};
+			std::array<VkWriteDescriptorSet, 6> writes;
+			for (size_t i = 0; i < writes.size(); ++i)
+			{
+				writes[i] = write_image(inOutResources.mPresentSets[i], 0, sampled, &infos[i]);
+			}
+			vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+		}
 	}
 
 	// ---------------------------------------------------------------------------------------------
-	// pipelines
+	// graphics pipelines
 	// ---------------------------------------------------------------------------------------------
 	void create_shadow_pipeline(SPoFogSceneResources &inOutResources, SPoFogSceneSettings const &settings, VkDevice device, VkPipelineCache cache)
 	{
-		VkPushConstantRange push{ VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4) };
-		VkPipelineLayoutCreateInfo layoutInfo{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-		layoutInfo.pushConstantRangeCount = 1;
-		layoutInfo.pPushConstantRanges = &push;
-		if (vkCreatePipelineLayout(device, &layoutInfo, nullptr, &inOutResources.mShadowPipelineLayout) != VK_SUCCESS)
-		{
-			throw std::runtime_error("fog: failed to create shadow pipeline layout");
-		}
+		inOutResources.mShadowPipelineLayout = create_pipeline_layout(device, VK_NULL_HANDLE, VK_SHADER_STAGE_VERTEX_BIT, sizeof(glm::mat4));
 
 		VkShaderModule vs = load_shader(device, std::string(settings.mShaderDirectory) + "shadow_depth.vs.spv");
 		VkPipelineShaderStageCreateInfo stage{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
@@ -258,11 +638,9 @@ namespace NPoFogScenePrivate
 
 		VkPipelineInputAssemblyStateCreateInfo inputAssembly{ VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
 		inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
 		VkPipelineViewportStateCreateInfo viewport{ VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
 		viewport.viewportCount = 1;
 		viewport.scissorCount = 1;
-
 		VkPipelineRasterizationStateCreateInfo raster{ VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
 		raster.polygonMode = VK_POLYGON_MODE_FILL;
 		raster.cullMode = VK_CULL_MODE_NONE;
@@ -271,22 +649,17 @@ namespace NPoFogScenePrivate
 		raster.depthBiasEnable = VK_TRUE;
 		raster.depthBiasConstantFactor = 1.25f;
 		raster.depthBiasSlopeFactor = 1.75f;
-
 		VkPipelineMultisampleStateCreateInfo multisample{ VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
 		multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
 		VkPipelineDepthStencilStateCreateInfo depth{ VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
 		depth.depthTestEnable = VK_TRUE;
 		depth.depthWriteEnable = VK_TRUE;
 		depth.depthCompareOp = VK_COMPARE_OP_LESS;
-
 		VkPipelineColorBlendStateCreateInfo blend{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
-
 		VkDynamicState dynamicStates[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
 		VkPipelineDynamicStateCreateInfo dynamic{ VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
 		dynamic.dynamicStateCount = 2;
 		dynamic.pDynamicStates = dynamicStates;
-
 		VkPipelineRenderingCreateInfo rendering{ VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
 		rendering.depthAttachmentFormat = settings.mShadowFormat;
 
@@ -311,7 +684,7 @@ namespace NPoFogScenePrivate
 		}
 	}
 
-	struct SDebugPushConstants
+	struct SPresentPushConstants
 	{
 		uint32_t mMode;
 		float mNear;
@@ -319,52 +692,9 @@ namespace NPoFogScenePrivate
 		float mScale;
 	};
 
-	void create_debug_pipeline(SPoFogSceneResources &inOutResources, SPoFogSceneState const &state, SPoFogSceneSettings const &settings, VkDevice device, VkPipelineCache cache)
+	void create_present_pipeline(SPoFogSceneResources &inOutResources, SPoFogSceneState const &state, SPoFogSceneSettings const &settings, VkDevice device, VkPipelineCache cache)
 	{
-		VkDescriptorSetLayoutBinding binding{};
-		binding.binding = 0;
-		binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-		binding.descriptorCount = 1;
-		binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-		VkDescriptorSetLayoutCreateInfo setInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-		setInfo.bindingCount = 1;
-		setInfo.pBindings = &binding;
-		if (vkCreateDescriptorSetLayout(device, &setInfo, nullptr, &inOutResources.mDebugSetLayout) != VK_SUCCESS)
-		{
-			throw std::runtime_error("fog: failed to create debug set layout");
-		}
-
-		VkDescriptorPoolSize poolSize{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<uint32_t>(inOutResources.mDebugSets.size()) };
-		VkDescriptorPoolCreateInfo poolInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-		poolInfo.maxSets = static_cast<uint32_t>(inOutResources.mDebugSets.size());
-		poolInfo.poolSizeCount = 1;
-		poolInfo.pPoolSizes = &poolSize;
-		if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &inOutResources.mDebugPool) != VK_SUCCESS)
-		{
-			throw std::runtime_error("fog: failed to create debug descriptor pool");
-		}
-		std::array<VkDescriptorSetLayout, 4> layouts;
-		layouts.fill(inOutResources.mDebugSetLayout);
-		VkDescriptorSetAllocateInfo alloc{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
-		alloc.descriptorPool = inOutResources.mDebugPool;
-		alloc.descriptorSetCount = static_cast<uint32_t>(layouts.size());
-		alloc.pSetLayouts = layouts.data();
-		if (vkAllocateDescriptorSets(device, &alloc, inOutResources.mDebugSets.data()) != VK_SUCCESS)
-		{
-			throw std::runtime_error("fog: failed to allocate debug descriptor sets");
-		}
-
-		VkPushConstantRange push{ VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(SDebugPushConstants) };
-		VkPipelineLayoutCreateInfo layoutInfo{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-		layoutInfo.setLayoutCount = 1;
-		layoutInfo.pSetLayouts = &inOutResources.mDebugSetLayout;
-		layoutInfo.pushConstantRangeCount = 1;
-		layoutInfo.pPushConstantRanges = &push;
-		if (vkCreatePipelineLayout(device, &layoutInfo, nullptr, &inOutResources.mDebugPipelineLayout) != VK_SUCCESS)
-		{
-			throw std::runtime_error("fog: failed to create debug pipeline layout");
-		}
-
+		inOutResources.mPresentPipelineLayout = create_pipeline_layout(device, inOutResources.mPresentSetLayout, VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(SPresentPushConstants));
 		VkShaderModule vs = load_shader(device, std::string(settings.mShaderDirectory) + "debug_view.vs.spv");
 		VkShaderModule fs = load_shader(device, std::string(settings.mShaderDirectory) + "debug_view.fs.spv");
 		VkPipelineShaderStageCreateInfo stages[2] = {};
@@ -382,7 +712,7 @@ namespace NPoFogScenePrivate
 		raster.cullMode = VK_CULL_MODE_NONE;
 		raster.lineWidth = 1.0f;
 		VkPipelineMultisampleStateCreateInfo multisample{ VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
-		multisample.rasterizationSamples = state.mMsaa;
+		multisample.rasterizationSamples = state.mPresentMsaa;
 		VkPipelineDepthStencilStateCreateInfo depth{ VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
 		VkPipelineColorBlendAttachmentState blendAttachment{};
 		blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -393,10 +723,9 @@ namespace NPoFogScenePrivate
 		VkPipelineDynamicStateCreateInfo dynamic{ VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
 		dynamic.dynamicStateCount = 2;
 		dynamic.pDynamicStates = dynamicStates;
-
 		VkPipelineRenderingCreateInfo rendering{ VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
 		rendering.colorAttachmentCount = 1;
-		rendering.pColorAttachmentFormats = &state.mColorFormat;
+		rendering.pColorAttachmentFormats = &state.mPresentFormat;
 
 		VkGraphicsPipelineCreateInfo info{ VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
 		info.pNext = &rendering;
@@ -410,13 +739,13 @@ namespace NPoFogScenePrivate
 		info.pDepthStencilState = &depth;
 		info.pColorBlendState = &blend;
 		info.pDynamicState = &dynamic;
-		info.layout = inOutResources.mDebugPipelineLayout;
-		VkResult const result = vkCreateGraphicsPipelines(device, cache, 1, &info, nullptr, &inOutResources.mDebugPipeline);
+		info.layout = inOutResources.mPresentPipelineLayout;
+		VkResult const result = vkCreateGraphicsPipelines(device, cache, 1, &info, nullptr, &inOutResources.mPresentPipeline);
 		vkDestroyShaderModule(device, vs, nullptr);
 		vkDestroyShaderModule(device, fs, nullptr);
 		if (result != VK_SUCCESS)
 		{
-			throw std::runtime_error("fog: failed to create debug pipeline");
+			throw std::runtime_error("fog: failed to create present pipeline");
 		}
 	}
 
@@ -427,6 +756,27 @@ namespace NPoFogScenePrivate
 		vkCmdSetViewport(cmd, 0, 1, &viewport);
 		vkCmdSetScissor(cmd, 0, 1, &scissor);
 	}
+
+	uint32_t groups(uint32_t size, uint32_t groupSize)
+	{
+		return (size + groupSize - 1) / groupSize;
+	}
+
+	struct SMarchPushConstants
+	{
+		uint32_t mSampleIndex;
+		uint32_t mSampleCount;
+		uint32_t mPad0;
+		uint32_t mPad1;
+	};
+
+	struct SCompositePushConstants
+	{
+		uint32_t mWidth;
+		uint32_t mHeight;
+		uint32_t mSource;
+		uint32_t mReferenceSamples;
+	};
 }
 
 // =================================================================================================
@@ -435,25 +785,47 @@ namespace NPoFogScenePrivate
 SPoFogSceneState NPoFogSceneBehavior::init(SPoFogSceneResources &outResources, SPoFogSceneSettings const &settings,
 	VkDevice device, VkPhysicalDeviceMemoryProperties const &memoryProperties, VkPipelineCache cache,
 	VkCommandPool commandPool, VkQueue queue,
-	VkExtent2D extent, VkSampleCountFlagBits msaa, VkFormat colorFormat, VkFormat depthFormat, uint32_t framesInFlight)
+	VkExtent2D windowExtent, VkSampleCountFlagBits presentMsaa, VkFormat presentFormat, VkFormat depthFormat, uint32_t framesInFlight)
 {
 	using namespace NPoFogScenePrivate;
 	SPoFogSceneState state;
-	state.mExtent = extent;
-	state.mMsaa = msaa;
-	state.mColorFormat = colorFormat;
+	state.mWindowExtent = windowExtent;
+	state.mPresentMsaa = presentMsaa;
+	state.mPresentFormat = presentFormat;
 	state.mDepthFormat = depthFormat;
 	state.mFramesInFlight = framesInFlight;
+	state.mReferenceTarget = settings.mReferenceSamplesTarget;
+	state.mReferencePerFrame = settings.mReferenceSamplesPerFrame;
 
-	// Optional start-up debug view for scripted captures: PO_FOG_DEBUG_VIEW=0..3 (off, depth, motion, shadow)
-	char debugViewEnv[8] = {};
-	size_t debugViewLength = 0;
-	if (getenv_s(&debugViewLength, debugViewEnv, sizeof(debugViewEnv), "PO_FOG_DEBUG_VIEW") == 0 && debugViewEnv[0] != '\0')
+	// internal resolution + scene MSAA
+	VkExtent2D const fixedExtent = parse_resolution(get_env("PO_RES"));
+	state.mFixedResolution = fixedExtent.width > 0;
+	state.mExtent = state.mFixedResolution ? fixedExtent : windowExtent;
+	state.mSceneMsaa = state.mFixedResolution ? VK_SAMPLE_COUNT_1_BIT : presentMsaa;
+	std::string const msaaEnv = get_env("PO_MSAA");
+	if (!msaaEnv.empty())
 	{
-		int const view = std::atoi(debugViewEnv);
+		state.mSceneMsaa = to_sample_count(std::atoi(msaaEnv.c_str()), presentMsaa);
+	}
+
+	// Optional start-up views for scripted captures
+	std::string const debugView = get_env("PO_FOG_DEBUG_VIEW");
+	if (!debugView.empty())
+	{
+		int const view = std::atoi(debugView.c_str());
 		if (view >= 0 && view < static_cast<int>(EPoFogDebugView::Count))
 		{
 			state.mDebugView = static_cast<EPoFogDebugView>(view);
+		}
+	}
+	std::string const composite = get_env("PO_FOG_COMPOSITE");
+	if (!composite.empty())
+	{
+		int const source = std::atoi(composite.c_str());
+		if (source >= 0 && source < static_cast<int>(EPoFogCompositeSource::Count))
+		{
+			state.mCompositeSource = static_cast<EPoFogCompositeSource>(source);
+			state.mReferenceActive = state.mCompositeSource == EPoFogCompositeSource::Reference;
 		}
 	}
 
@@ -470,19 +842,15 @@ SPoFogSceneState NPoFogSceneBehavior::init(SPoFogSceneResources &outResources, S
 	samplerInfo.magFilter = VK_FILTER_LINEAR;
 	samplerInfo.minFilter = VK_FILTER_LINEAR;
 	vkCreateSampler(device, &samplerInfo, nullptr, &outResources.mLinearSampler);
+	samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+	samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+	samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+	vkCreateSampler(device, &samplerInfo, nullptr, &outResources.mRepeatSampler);
 
-	// light UBOs (one per frame in flight, persistently mapped)
-	outResources.mLightUbo.resize(framesInFlight);
-	outResources.mLightUboMemory.resize(framesInFlight);
-	outResources.mLightUboMapped.resize(framesInFlight);
-	for (uint32_t i = 0; i < framesInFlight; ++i)
-	{
-		NPoVulkanDeviceBehavior::create_buffer(outResources.mLightUbo[i], outResources.mLightUboMemory[i], device, sizeof(SPoFogLightUbo),
-			VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, memoryProperties);
-		vkMapMemory(device, outResources.mLightUboMemory[i], 0, sizeof(SPoFogLightUbo), 0, &outResources.mLightUboMapped[i]);
-	}
+	create_mapped_buffers(outResources.mLightUbo, outResources.mLightUboMemory, outResources.mLightUboMapped, device, memoryProperties, sizeof(SPoFogLightUbo), framesInFlight);
+	create_mapped_buffers(outResources.mFrameUbo, outResources.mFrameUboMemory, outResources.mFrameUboMapped, device, memoryProperties, sizeof(SPoFogFrameUbo), framesInFlight);
 
-	// shadow map (fixed size)
+	// shadow map (fixed size), cleared to far
 	create_fog_image(outResources.mShadowMap, device, memoryProperties, settings.mShadowMapSize, settings.mShadowMapSize, VK_SAMPLE_COUNT_1_BIT,
 		settings.mShadowFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
 	{
@@ -500,27 +868,85 @@ SPoFogSceneState NPoFogSceneBehavior::init(SPoFogSceneResources &outResources, S
 		submit_barriers(cmd, &toRead, 1);
 		end_one_time(cmd, device, commandPool, queue);
 	}
+	load_blue_noise(outResources.mBlueNoise, settings, device, memoryProperties, commandPool, queue);
+	bake_noise_volume(outResources.mNoiseVolume, device, memoryProperties, commandPool, queue);
 
+	// descriptor set layouts (binding tables documented in the .slang files)
+	constexpr VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	constexpr VkDescriptorType storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+	constexpr VkDescriptorType uniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+	constexpr VkShaderStageFlags cs = VK_SHADER_STAGE_COMPUTE_BIT;
+	outResources.mFogSetLayout = create_set_layout(device, { { sampled, cs }, { sampled, cs }, { uniform, cs }, { uniform, cs }, { sampled, cs }, { storage, cs }, { storage, cs }, { sampled, cs } });
+	outResources.mCompositeSetLayout = create_set_layout(device, { { sampled, cs }, { sampled, cs }, { storage, cs }, { storage, cs } });
+	outResources.mPresentSetLayout = create_set_layout(device, { { sampled, VK_SHADER_STAGE_FRAGMENT_BIT } });
+
+	uint32_t const fogSetCount = framesInFlight * 2;
+	uint32_t const presentSetCount = static_cast<uint32_t>(outResources.mPresentSets.size());
+	std::array<VkDescriptorPoolSize, 3> poolSizes = { {
+		{ sampled, fogSetCount * 4 + 2 + presentSetCount },
+		{ storage, fogSetCount * 2 + 2 },
+		{ uniform, fogSetCount * 2 },
+	} };
+	VkDescriptorPoolCreateInfo poolInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+	poolInfo.maxSets = fogSetCount + 1 + presentSetCount;
+	poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
+	poolInfo.pPoolSizes = poolSizes.data();
+	if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &outResources.mDescriptorPool) != VK_SUCCESS)
+	{
+		throw std::runtime_error("fog: failed to create descriptor pool");
+	}
+	auto allocate = [&](VkDescriptorSetLayout layout, uint32_t count, VkDescriptorSet *pOut)
+		{
+			std::vector<VkDescriptorSetLayout> layouts(count, layout);
+			VkDescriptorSetAllocateInfo alloc{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+			alloc.descriptorPool = outResources.mDescriptorPool;
+			alloc.descriptorSetCount = count;
+			alloc.pSetLayouts = layouts.data();
+			if (vkAllocateDescriptorSets(device, &alloc, pOut) != VK_SUCCESS)
+			{
+				throw std::runtime_error("fog: failed to allocate descriptor sets");
+			}
+		};
+	outResources.mFogSets.resize(fogSetCount);
+	allocate(outResources.mFogSetLayout, fogSetCount, outResources.mFogSets.data());
+	allocate(outResources.mCompositeSetLayout, 1, &outResources.mCompositeSet);
+	allocate(outResources.mPresentSetLayout, presentSetCount, outResources.mPresentSets.data());
+
+	// pipelines
+	std::string const dir = settings.mShaderDirectory;
+	outResources.mFogPipelineLayout = create_pipeline_layout(device, outResources.mFogSetLayout, VK_SHADER_STAGE_COMPUTE_BIT, sizeof(SMarchPushConstants));
+	outResources.mFogNoisyPipeline = create_compute_pipeline(device, cache, outResources.mFogPipelineLayout, dir + "fog_raymarch_noisy.cs.spv");
+	outResources.mFogReferencePipeline = create_compute_pipeline(device, cache, outResources.mFogPipelineLayout, dir + "fog_raymarch_reference.cs.spv");
+	outResources.mCompositePipelineLayout = create_pipeline_layout(device, outResources.mCompositeSetLayout, VK_SHADER_STAGE_COMPUTE_BIT, sizeof(SCompositePushConstants));
+	outResources.mCompositePipeline = create_compute_pipeline(device, cache, outResources.mCompositePipelineLayout, dir + "fog_composite.cs.spv");
 	create_shadow_pipeline(outResources, settings, device, cache);
-	create_debug_pipeline(outResources, state, settings, device, cache);
-	create_sized_targets(outResources, state, settings, device, memoryProperties, commandPool, queue);
-	write_debug_sets(outResources, device);
+	create_present_pipeline(outResources, state, settings, device, cache);
 
-	std::printf("[Fog] scene inputs: %ux%u (half %ux%u), msaa %d, shadow %u^2\n", state.mExtent.width, state.mExtent.height,
-		state.mHalfExtent.width, state.mHalfExtent.height, static_cast<int>(state.mMsaa), settings.mShadowMapSize);
+	create_sized_targets(outResources, state, settings, device, memoryProperties, commandPool, queue);
+	write_descriptor_sets(outResources, state, device);
+
+	std::printf("[Fog] internal %ux%u (half %ux%u)%s, scene msaa %d, present msaa %d, shadow %u^2\n", state.mExtent.width, state.mExtent.height,
+		state.mHalfExtent.width, state.mHalfExtent.height, state.mFixedResolution ? " fixed" : " (window)",
+		static_cast<int>(state.mSceneMsaa), static_cast<int>(state.mPresentMsaa), settings.mShadowMapSize);
+	std::fflush(stdout);
 	return state;
 }
 
 void NPoFogSceneBehavior::resize(SPoFogSceneResources &inOutResources, SPoFogSceneState &inOutState, SPoFogSceneSettings const &settings,
-	VkDevice device, VkPhysicalDeviceMemoryProperties const &memoryProperties, VkCommandPool commandPool, VkQueue queue, VkExtent2D extent)
+	VkDevice device, VkPhysicalDeviceMemoryProperties const &memoryProperties, VkCommandPool commandPool, VkQueue queue, VkExtent2D windowExtent)
 {
 	using namespace NPoFogScenePrivate;
+	inOutState.mWindowExtent = windowExtent;
+	if (inOutState.mFixedResolution)
+	{
+		return; // internal targets are independent of the window
+	}
 	// caller guarantees the device is idle (swapchain recreation path)
 	destroy_sized_targets(inOutResources, device);
-	inOutState.mExtent = extent;
+	inOutState.mExtent = windowExtent;
 	create_sized_targets(inOutResources, inOutState, settings, device, memoryProperties, commandPool, queue);
-	write_debug_sets(inOutResources, device);
-	std::printf("[Fog] resized scene inputs: %ux%u (half %ux%u)\n", inOutState.mExtent.width, inOutState.mExtent.height,
+	write_descriptor_sets(inOutResources, inOutState, device);
+	std::printf("[Fog] resized internal targets: %ux%u (half %ux%u)\n", inOutState.mExtent.width, inOutState.mExtent.height,
 		inOutState.mHalfExtent.width, inOutState.mHalfExtent.height);
 	std::fflush(stdout);
 }
@@ -530,20 +956,28 @@ void NPoFogSceneBehavior::cleanup(SPoFogSceneResources &inOutResources, SPoFogSc
 	using namespace NPoFogScenePrivate;
 	destroy_sized_targets(inOutResources, device);
 	destroy_fog_image(inOutResources.mShadowMap, device);
-	for (size_t i = 0; i < inOutResources.mLightUbo.size(); ++i)
+	destroy_fog_image(inOutResources.mBlueNoise, device);
+	destroy_fog_image(inOutResources.mNoiseVolume, device);
+	destroy_mapped_buffers(inOutResources.mLightUbo, inOutResources.mLightUboMemory, device);
+	destroy_mapped_buffers(inOutResources.mFrameUbo, inOutResources.mFrameUboMemory, device);
+	for (VkPipeline pipeline : { inOutResources.mShadowPipeline, inOutResources.mPresentPipeline, inOutResources.mFogNoisyPipeline,
+		inOutResources.mFogReferencePipeline, inOutResources.mCompositePipeline })
 	{
-		vkUnmapMemory(device, inOutResources.mLightUboMemory[i]);
-		vkDestroyBuffer(device, inOutResources.mLightUbo[i], nullptr);
-		vkFreeMemory(device, inOutResources.mLightUboMemory[i], nullptr);
+		if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline, nullptr);
 	}
-	if (inOutResources.mShadowPipeline) vkDestroyPipeline(device, inOutResources.mShadowPipeline, nullptr);
-	if (inOutResources.mShadowPipelineLayout) vkDestroyPipelineLayout(device, inOutResources.mShadowPipelineLayout, nullptr);
-	if (inOutResources.mDebugPipeline) vkDestroyPipeline(device, inOutResources.mDebugPipeline, nullptr);
-	if (inOutResources.mDebugPipelineLayout) vkDestroyPipelineLayout(device, inOutResources.mDebugPipelineLayout, nullptr);
-	if (inOutResources.mDebugPool) vkDestroyDescriptorPool(device, inOutResources.mDebugPool, nullptr);
-	if (inOutResources.mDebugSetLayout) vkDestroyDescriptorSetLayout(device, inOutResources.mDebugSetLayout, nullptr);
+	for (VkPipelineLayout layout : { inOutResources.mShadowPipelineLayout, inOutResources.mPresentPipelineLayout,
+		inOutResources.mFogPipelineLayout, inOutResources.mCompositePipelineLayout })
+	{
+		if (layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, layout, nullptr);
+	}
+	if (inOutResources.mDescriptorPool) vkDestroyDescriptorPool(device, inOutResources.mDescriptorPool, nullptr);
+	for (VkDescriptorSetLayout layout : { inOutResources.mFogSetLayout, inOutResources.mCompositeSetLayout, inOutResources.mPresentSetLayout })
+	{
+		if (layout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device, layout, nullptr);
+	}
 	if (inOutResources.mPointSampler) vkDestroySampler(device, inOutResources.mPointSampler, nullptr);
 	if (inOutResources.mLinearSampler) vkDestroySampler(device, inOutResources.mLinearSampler, nullptr);
+	if (inOutResources.mRepeatSampler) vkDestroySampler(device, inOutResources.mRepeatSampler, nullptr);
 	inOutResources = {};
 	inOutState = {};
 }
@@ -563,13 +997,16 @@ uint32_t NPoFogSceneBehavior::previous_depth_index(SPoFogSceneState const &state
 // =================================================================================================
 void NPoFogSceneBehavior::update_frame(SPoFogSceneState &inOutState, SPoFogSceneResources &resources, SPoFogSceneSettings const &settings,
 	uint32_t frameIndex, glm::mat4 const &view, glm::mat4 const &proj, float nearPlane, float farPlane,
-	std::vector<SPoFogDrawItem> const &drawItems)
+	float simTime, uint64_t simFrame, std::vector<SPoFogDrawItem> const &drawItems)
 {
 	inOutState.mView = view;
 	inOutState.mProj = proj;
 	inOutState.mViewProj = proj * view;
 	inOutState.mNear = nearPlane;
 	inOutState.mFar = farPlane;
+	inOutState.mSimTime = simTime;
+	inOutState.mSimFrame = simFrame;
+	inOutState.mCameraPos = glm::vec3(glm::inverse(view)[3]);
 
 	// world-space bounds of everything drawn -> bounding sphere for the orthographic shadow fit
 	glm::vec3 worldMin(std::numeric_limits<float>::max());
@@ -611,6 +1048,24 @@ void NPoFogSceneBehavior::update_frame(SPoFogSceneState &inOutState, SPoFogScene
 		ubo.mSceneSphere = inOutState.mSceneSphere;
 		ubo.mShadowParams = glm::vec4(1.0f / static_cast<float>(settings.mShadowMapSize), 0.002f, 0.0f, 0.0f);
 		std::memcpy(resources.mLightUboMapped[frameIndex], &ubo, sizeof(ubo));
+
+		SPoFogMedium const &m = inOutState.mMedium;
+		SPoFogFrameUbo frame{};
+		frame.mInvViewProj = glm::inverse(inOutState.mViewProj);
+		frame.mCameraPosTime = glm::vec4(inOutState.mCameraPos, simTime);
+		frame.mFullSize = glm::vec4(float(inOutState.mExtent.width), float(inOutState.mExtent.height),
+			1.0f / float(inOutState.mExtent.width), 1.0f / float(inOutState.mExtent.height));
+		frame.mHalfSize = glm::vec4(float(inOutState.mHalfExtent.width), float(inOutState.mHalfExtent.height),
+			1.0f / float(inOutState.mHalfExtent.width), 1.0f / float(inOutState.mHalfExtent.height));
+		frame.mFrame = glm::uvec4(static_cast<uint32_t>(simFrame), std::max(1u, m.mSteps), std::max(1u, m.mReferenceSteps), m.mEnabled ? 1u : 0u);
+		frame.mMedium0 = glm::vec4(m.mBaseDensity, m.mHeightDensity, m.mHeightFalloff, m.mHeightReference);
+		frame.mMedium1 = glm::vec4(m.mNoiseScale, m.mNoiseStrength, m.mAnisotropy, m.mMaxDistance);
+		frame.mAlbedoAmbient = glm::vec4(m.mAlbedo, m.mAmbient);
+		frame.mWind = glm::vec4(m.mWind, 0.0f);
+		// R1 (golden ratio) sequence offset, computed in double so it stays precise for large frame indices
+		double const r1 = std::fmod(static_cast<double>(simFrame) * 0.61803398874989484820, 1.0);
+		frame.mDepthParams = glm::vec4(nearPlane, farPlane, 0.0f, static_cast<float>(r1));
+		std::memcpy(resources.mFrameUboMapped[frameIndex], &frame, sizeof(frame));
 	}
 }
 
@@ -659,41 +1114,47 @@ void NPoFogSceneBehavior::record_shadow_pass(VkCommandBuffer cmd, SPoFogSceneSta
 }
 
 void NPoFogSceneBehavior::begin_scene_rendering(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources,
-	VkImageView colorMsaaView, VkImageView colorResolveView, VkImageView depthMsaaView,
 	VkClearValue const &colorClear, VkClearValue const &depthClear)
 {
 	using namespace NPoFogScenePrivate;
-	bool const msaa = state.mMsaa != VK_SAMPLE_COUNT_1_BIT;
+	bool const msaa = state.mSceneMsaa != VK_SAMPLE_COUNT_1_BIT;
 	SPoFogImage const &depth = resources.mDepth[current_depth_index(state)];
 
-	// Current depth slot + motion targets: discard old contents (UNDEFINED), WAR vs. last reads.
-	std::array<VkImageMemoryBarrier2, 3> barriers;
+	// Discard old contents (UNDEFINED); the source scopes cover WAR against last frame's readers.
+	std::array<VkImageMemoryBarrier2, 6> barriers;
 	uint32_t count = 0;
 	barriers[count++] = image_barrier(depth.mImage, VK_IMAGE_ASPECT_DEPTH_BIT,
 		VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
 		gk_reader_stages, VK_ACCESS_2_NONE, gk_depth_writer_stages, gk_depth_writer_access);
+	barriers[count++] = image_barrier(resources.mSceneColor.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
+		VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+		gk_reader_stages, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, gk_color_attachment_access);
 	barriers[count++] = image_barrier(resources.mMotion.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
 		VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-		gk_reader_stages, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-		VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+		gk_reader_stages, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, gk_color_attachment_access);
 	if (msaa)
 	{
+		barriers[count++] = image_barrier(resources.mSceneColorMsaa.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
+			VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+			VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, gk_color_attachment_access);
 		barriers[count++] = image_barrier(resources.mMotionMsaa.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
 			VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-			VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-			VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+			VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, gk_color_attachment_access);
+		barriers[count++] = image_barrier(resources.mDepthMsaa.mImage, VK_IMAGE_ASPECT_DEPTH_BIT,
+			VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+			gk_depth_writer_stages, VK_ACCESS_2_NONE, gk_depth_writer_stages, gk_depth_writer_access);
 	}
 	submit_barriers(cmd, barriers.data(), count);
 
 	std::array<VkRenderingAttachmentInfo, 2> colors{};
 	colors[0] = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-	colors[0].imageView = colorMsaaView;
+	colors[0].imageView = msaa ? resources.mSceneColorMsaa.mView : resources.mSceneColor.mView;
 	colors[0].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 	colors[0].resolveMode = msaa ? VK_RESOLVE_MODE_AVERAGE_BIT : VK_RESOLVE_MODE_NONE;
-	colors[0].resolveImageView = msaa ? colorResolveView : VK_NULL_HANDLE;
+	colors[0].resolveImageView = msaa ? resources.mSceneColor.mView : VK_NULL_HANDLE;
 	colors[0].resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 	colors[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-	colors[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+	colors[0].storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
 	colors[0].clearValue = colorClear;
 
 	colors[1] = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
@@ -707,13 +1168,13 @@ void NPoFogSceneBehavior::begin_scene_rendering(VkCommandBuffer cmd, SPoFogScene
 	colors[1].clearValue.color = { { 0.0f, 0.0f, 0.0f, 0.0f } };
 
 	VkRenderingAttachmentInfo depthAttachment{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-	depthAttachment.imageView = msaa ? depthMsaaView : depth.mView;
+	depthAttachment.imageView = msaa ? resources.mDepthMsaa.mView : depth.mView;
 	depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 	depthAttachment.resolveMode = msaa ? VK_RESOLVE_MODE_SAMPLE_ZERO_BIT : VK_RESOLVE_MODE_NONE;
 	depthAttachment.resolveImageView = msaa ? depth.mView : VK_NULL_HANDLE;
 	depthAttachment.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 	depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-	depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // the ImGui pass loads it afterwards
+	depthAttachment.storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
 	depthAttachment.clearValue = depthClear;
 
 	VkRenderingInfo rendering{ VK_STRUCTURE_TYPE_RENDERING_INFO };
@@ -730,72 +1191,162 @@ void NPoFogSceneBehavior::end_scene_rendering(VkCommandBuffer cmd, SPoFogSceneSt
 	using namespace NPoFogScenePrivate;
 	vkCmdEndRendering(cmd);
 	SPoFogImage const &depth = resources.mDepth[current_depth_index(state)];
-	std::array<VkImageMemoryBarrier2, 2> barriers;
+	std::array<VkImageMemoryBarrier2, 3> barriers;
 	barriers[0] = image_barrier(depth.mImage, VK_IMAGE_ASPECT_DEPTH_BIT,
 		VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 		gk_depth_writer_stages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-		gk_reader_stages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+		gk_reader_stages, gk_reader_access);
 	barriers[1] = image_barrier(resources.mMotion.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
 		VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 		VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-		gk_reader_stages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+		gk_reader_stages, gk_reader_access);
+	barriers[2] = image_barrier(resources.mSceneColor.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
+		VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+		gk_reader_stages, gk_reader_access);
 	submit_barriers(cmd, barriers.data(), static_cast<uint32_t>(barriers.size()));
 }
 
-void NPoFogSceneBehavior::record_debug_view(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources,
-	VkImageView colorMsaaView, VkImageView colorResolveView)
+void NPoFogSceneBehavior::record_reference_samples(VkCommandBuffer cmd, SPoFogSceneState &inOutState, SPoFogSceneResources const &resources, uint32_t frameIndex, uint32_t count)
 {
 	using namespace NPoFogScenePrivate;
-	if (state.mDebugView == EPoFogDebugView::Off)
+	VkDescriptorSet const set = resources.mFogSets[frameIndex * 2 + current_depth_index(inOutState)];
+	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mFogReferencePipeline);
+	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mFogPipelineLayout, 0, 1, &set, 0, nullptr);
+	for (uint32_t i = 0; i < count; ++i)
 	{
-		return;
+		// read-modify-write of the accumulation image: serialise against the previous sample / readers
+		VkImageMemoryBarrier2 accum = image_barrier(resources.mReferenceAccum.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
+			VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+			VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+			VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+		submit_barriers(cmd, &accum, 1);
+		SMarchPushConstants push{ inOutState.mReferenceSamples, inOutState.mReferenceSamples, 0, 0 };
+		vkCmdPushConstants(cmd, resources.mFogPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+		vkCmdDispatch(cmd, groups(inOutState.mExtent.width, 8), groups(inOutState.mExtent.height, 8), 1);
+		++inOutState.mReferenceSamples;
 	}
-	// WAW on the scene colour target (MSAA image + its resolve) from the main pass.
-	VkMemoryBarrier2 colorDependency{ VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
-	colorDependency.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-	colorDependency.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-	colorDependency.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-	colorDependency.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-	submit_barriers(cmd, nullptr, 0, &colorDependency);
+	VkImageMemoryBarrier2 accumToRead = image_barrier(resources.mReferenceAccum.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
+		VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
+	submit_barriers(cmd, &accumToRead, 1);
+}
 
-	bool const msaa = state.mMsaa != VK_SAMPLE_COUNT_1_BIT;
+void NPoFogSceneBehavior::record_fog(VkCommandBuffer cmd, SPoFogSceneState &inOutState, SPoFogSceneResources const &resources, uint32_t frameIndex,
+	SPoGpuTimerState &timerState, SPoGpuTimerResources const &timerResources)
+{
+	using namespace NPoFogScenePrivate;
+	VkDescriptorSet const fogSet = resources.mFogSets[frameIndex * 2 + current_depth_index(inOutState)];
+
+	// --- Pass 1: 1-spp half-res ray march
+	{
+		int const scope = NPoGpuTimerBehavior::begin_scope(timerState, timerResources, cmd, "fog 1spp");
+		// WAR/WAW vs. last frame's composite/present reads and this image's previous write
+		VkImageMemoryBarrier2 noisy = image_barrier(resources.mFogNoisy.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
+			VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+			gk_reader_stages, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+			VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+		submit_barriers(cmd, &noisy, 1);
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mFogNoisyPipeline);
+		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mFogPipelineLayout, 0, 1, &fogSet, 0, nullptr);
+		SMarchPushConstants push{ 0, 0, 0, 0 };
+		vkCmdPushConstants(cmd, resources.mFogPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+		vkCmdDispatch(cmd, groups(inOutState.mHalfExtent.width, 8), groups(inOutState.mHalfExtent.height, 8), 1);
+		VkImageMemoryBarrier2 noisyToRead = image_barrier(resources.mFogNoisy.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
+			VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+			VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+			gk_reader_stages, gk_reader_access);
+		submit_barriers(cmd, &noisyToRead, 1);
+		NPoGpuTimerBehavior::end_scope(timerState, timerResources, cmd, scope);
+	}
+
+	// --- progressive full-res reference (interactive)
+	if (inOutState.mReferenceActive && inOutState.mReferenceSamples < inOutState.mReferenceTarget)
+	{
+		int const scope = NPoGpuTimerBehavior::begin_scope(timerState, timerResources, cmd, "fog reference");
+		uint32_t const count = std::min(inOutState.mReferencePerFrame, inOutState.mReferenceTarget - inOutState.mReferenceSamples);
+		record_reference_samples(cmd, inOutState, resources, frameIndex, count);
+		NPoGpuTimerBehavior::end_scope(timerState, timerResources, cmd, scope);
+	}
+
+	// --- composite: scene * T + inScatter
+	{
+		int const scope = NPoGpuTimerBehavior::begin_scope(timerState, timerResources, cmd, "composite");
+		VkImageMemoryBarrier2 final = image_barrier(resources.mFinal.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
+			VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+			gk_reader_stages, VK_ACCESS_2_NONE,
+			VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+		submit_barriers(cmd, &final, 1);
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mCompositePipeline);
+		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mCompositePipelineLayout, 0, 1, &resources.mCompositeSet, 0, nullptr);
+		SCompositePushConstants push{ inOutState.mExtent.width, inOutState.mExtent.height,
+			static_cast<uint32_t>(inOutState.mCompositeSource), inOutState.mReferenceSamples };
+		vkCmdPushConstants(cmd, resources.mCompositePipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+		vkCmdDispatch(cmd, groups(inOutState.mExtent.width, 8), groups(inOutState.mExtent.height, 8), 1);
+		VkImageMemoryBarrier2 finalToRead = image_barrier(resources.mFinal.mImage, VK_IMAGE_ASPECT_COLOR_BIT,
+			VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+			VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+			gk_reader_stages, gk_reader_access);
+		submit_barriers(cmd, &finalToRead, 1);
+		NPoGpuTimerBehavior::end_scope(timerState, timerResources, cmd, scope);
+	}
+}
+
+void NPoFogSceneBehavior::record_present(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources,
+	VkImageView swapchainMsaaView, VkImageView swapchainResolveView)
+{
+	using namespace NPoFogScenePrivate;
+	bool const msaa = state.mPresentMsaa != VK_SAMPLE_COUNT_1_BIT;
 	VkRenderingAttachmentInfo color{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-	color.imageView = colorMsaaView;
+	color.imageView = swapchainMsaaView;
 	color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 	color.resolveMode = msaa ? VK_RESOLVE_MODE_AVERAGE_BIT : VK_RESOLVE_MODE_NONE;
-	color.resolveImageView = msaa ? colorResolveView : VK_NULL_HANDLE;
+	color.resolveImageView = msaa ? swapchainResolveView : VK_NULL_HANDLE;
 	color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 	color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; // full-screen overwrite
-	color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+	color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;   // the ImGui pass loads it
 	VkRenderingInfo rendering{ VK_STRUCTURE_TYPE_RENDERING_INFO };
-	rendering.renderArea = { { 0, 0 }, state.mExtent };
+	rendering.renderArea = { { 0, 0 }, state.mWindowExtent };
 	rendering.layerCount = 1;
 	rendering.colorAttachmentCount = 1;
 	rendering.pColorAttachments = &color;
 	vkCmdBeginRendering(cmd, &rendering);
 
-	SDebugPushConstants push{};
+	SPresentPushConstants push{};
 	VkDescriptorSet set = VK_NULL_HANDLE;
 	switch (state.mDebugView)
 	{
 	case EPoFogDebugView::Depth:
 		push = { 1u, state.mNear, state.mFar, state.mDebugDepthContrast };
-		set = resources.mDebugSets[current_depth_index(state)];
+		set = resources.mPresentSets[1 + current_depth_index(state)];
 		break;
 	case EPoFogDebugView::Motion:
 		push = { 2u, state.mNear, state.mFar, state.mDebugMotionGain };
-		set = resources.mDebugSets[2];
+		set = resources.mPresentSets[3];
 		break;
 	case EPoFogDebugView::Shadow:
-	default:
 		push = { 3u, state.mNear, state.mFar, state.mDebugShadowContrast };
-		set = resources.mDebugSets[3];
+		set = resources.mPresentSets[4];
+		break;
+	case EPoFogDebugView::FogInScatter:
+		push = { 4u, state.mNear, state.mFar, state.mDebugFogGain };
+		set = resources.mPresentSets[5];
+		break;
+	case EPoFogDebugView::FogTransmittance:
+		push = { 5u, state.mNear, state.mFar, 1.0f };
+		set = resources.mPresentSets[5];
+		break;
+	case EPoFogDebugView::Final:
+	default:
+		push = { 4u, state.mNear, state.mFar, state.mExposure };
+		set = resources.mPresentSets[0];
 		break;
 	}
-	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, resources.mDebugPipeline);
-	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, resources.mDebugPipelineLayout, 0, 1, &set, 0, nullptr);
-	vkCmdPushConstants(cmd, resources.mDebugPipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
-	set_viewport_scissor(cmd, state.mExtent);
+	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, resources.mPresentPipeline);
+	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, resources.mPresentPipelineLayout, 0, 1, &set, 0, nullptr);
+	vkCmdPushConstants(cmd, resources.mPresentPipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
+	set_viewport_scissor(cmd, state.mWindowExtent);
 	vkCmdDraw(cmd, 3, 1, 0, 0);
 	vkCmdEndRendering(cmd);
 }
@@ -808,27 +1359,75 @@ void NPoFogSceneBehavior::end_frame(SPoFogSceneState &inOutState)
 	++inOutState.mFrameCounter;
 }
 
+void NPoFogSceneBehavior::reset_reference(SPoFogSceneState &inOutState)
+{
+	inOutState.mReferenceSamples = 0;
+}
+
 void NPoFogSceneBehavior::draw_imgui(SPoFogSceneState &inOutState)
 {
-	static char const *sViews[] = { "off (scene)", "depth", "motion vectors", "shadow map" };
+	ImGui::Text("internal %ux%u (half %ux%u), scene msaa %dx", inOutState.mExtent.width, inOutState.mExtent.height,
+		inOutState.mHalfExtent.width, inOutState.mHalfExtent.height, static_cast<int>(inOutState.mSceneMsaa));
+
+	static char const *sViews[] = { "final", "depth", "motion vectors", "shadow map", "fog in-scatter (half)", "fog transmittance (half)" };
 	int view = static_cast<int>(inOutState.mDebugView);
-	if (ImGui::Combo("debug view", &view, sViews, IM_ARRAYSIZE(sViews)))
+	if (ImGui::Combo("view", &view, sViews, IM_ARRAYSIZE(sViews)))
 	{
 		inOutState.mDebugView = static_cast<EPoFogDebugView>(view);
+	}
+	static char const *sSources[] = { "scene only", "1-spp fog (bilinear)", "reference" };
+	int source = static_cast<int>(inOutState.mCompositeSource);
+	if (ImGui::Combo("fog", &source, sSources, IM_ARRAYSIZE(sSources)))
+	{
+		inOutState.mCompositeSource = static_cast<EPoFogCompositeSource>(source);
+		inOutState.mReferenceActive = inOutState.mCompositeSource == EPoFogCompositeSource::Reference;
+		reset_reference(inOutState);
+	}
+	if (inOutState.mReferenceActive)
+	{
+		ImGui::Text("reference: %u / %u spp (scene frozen)", inOutState.mReferenceSamples, inOutState.mReferenceTarget);
 	}
 	if (inOutState.mDebugView == EPoFogDebugView::Motion)
 	{
 		ImGui::SliderFloat("motion gain", &inOutState.mDebugMotionGain, 1.0f, 5000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
 	}
+	ImGui::SliderFloat("exposure", &inOutState.mExposure, 0.1f, 4.0f);
+
+	bool changed = false;
+	if (ImGui::TreeNode("medium"))
+	{
+		SPoFogMedium &m = inOutState.mMedium;
+		changed |= ImGui::Checkbox("enabled", &m.mEnabled);
+		changed |= ImGui::SliderFloat("base density", &m.mBaseDensity, 0.0f, 2.0f);
+		changed |= ImGui::SliderFloat("height density", &m.mHeightDensity, 0.0f, 4.0f);
+		changed |= ImGui::SliderFloat("height falloff", &m.mHeightFalloff, 0.0f, 8.0f);
+		changed |= ImGui::SliderFloat("height ref (z)", &m.mHeightReference, -2.0f, 2.0f);
+		changed |= ImGui::SliderFloat("noise scale", &m.mNoiseScale, 0.1f, 10.0f);
+		changed |= ImGui::SliderFloat("noise strength", &m.mNoiseStrength, 0.0f, 1.0f);
+		changed |= ImGui::SliderFloat("anisotropy g", &m.mAnisotropy, -0.9f, 0.95f);
+		changed |= ImGui::ColorEdit3("albedo", &m.mAlbedo.x);
+		changed |= ImGui::SliderFloat("ambient", &m.mAmbient, 0.0f, 1.0f);
+		changed |= ImGui::SliderFloat("max distance", &m.mMaxDistance, 1.0f, 50.0f);
+		int steps = static_cast<int>(m.mSteps);
+		if (ImGui::SliderInt("steps", &steps, 4, 128)) { m.mSteps = static_cast<uint32_t>(steps); changed = true; }
+		int refSteps = static_cast<int>(m.mReferenceSteps);
+		if (ImGui::SliderInt("reference steps", &refSteps, 16, 512)) { m.mReferenceSteps = static_cast<uint32_t>(refSteps); changed = true; }
+		changed |= ImGui::SliderFloat3("wind", &m.mWind.x, -1.0f, 1.0f);
+		ImGui::TreePop();
+	}
 	if (ImGui::TreeNode("light"))
 	{
-		ImGui::SliderFloat3("direction", &inOutState.mLight.mDirection.x, -1.0f, 1.0f);
+		changed |= ImGui::SliderFloat3("direction", &inOutState.mLight.mDirection.x, -1.0f, 1.0f);
 		if (glm::length(inOutState.mLight.mDirection) < 1e-3f)
 		{
 			inOutState.mLight.mDirection = glm::vec3(0.0f, 0.0f, -1.0f);
 		}
-		ImGui::ColorEdit3("color", &inOutState.mLight.mColor.x);
-		ImGui::SliderFloat("intensity", &inOutState.mLight.mIntensity, 0.0f, 20.0f);
+		changed |= ImGui::ColorEdit3("color", &inOutState.mLight.mColor.x);
+		changed |= ImGui::SliderFloat("intensity", &inOutState.mLight.mIntensity, 0.0f, 20.0f);
 		ImGui::TreePop();
+	}
+	if (changed)
+	{
+		reset_reference(inOutState);
 	}
 }

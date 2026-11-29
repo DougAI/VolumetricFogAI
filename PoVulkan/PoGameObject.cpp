@@ -90,12 +90,9 @@ SPoGameObjectState NPoGameObjectBehavior::init(SPoGameObjectResources &outResour
     return state;
 }
 
-void NPoGameObjectBehavior::update_uniform_buffers(SPoGameObjectResources &resources, SPoGameObjectState const &state, SPoGameObjectSettings const &settings, int const frameIndex, glm::mat4 const &view, glm::mat4 const &projection, glm::mat4 const &prevViewProj)
+void NPoGameObjectBehavior::update_uniform_buffers(SPoGameObjectResources &resources, SPoGameObjectState const &state, SPoGameObjectSettings const &settings, int const frameIndex, glm::mat4 const &view, glm::mat4 const &projection, glm::mat4 const &prevViewProj, float const time)
 {
-	static auto startTime = std::chrono::high_resolution_clock::now();
-
-	auto currentTime = std::chrono::high_resolution_clock::now();
-	float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();
+	// 'time' is the renderer's simulation clock (deterministic in capture mode, frozen for reference accumulation)
 
 	int loopIndex = (reinterpret_cast<uint64_t>(&state) / sizeof(SPoGameObjectState)) % (20);
 	float cycle = glm::two_pi<float>() * (loopIndex / 20.0f) + time;

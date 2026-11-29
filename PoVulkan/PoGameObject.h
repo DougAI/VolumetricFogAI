@@ -53,7 +53,7 @@ namespace NPoGameObjectBehavior
 		VkPhysicalDeviceMemoryProperties const &memoryProperties, int const numFrames, char const *pTexture);
 
 	void update_uniform_buffers(SPoGameObjectResources &resources, SPoGameObjectState const &state, SPoGameObjectSettings const &settings,
-		int const frameIndex, glm::mat4 const &view, glm::mat4 const &projection, glm::mat4 const &prevViewProj);
+		int const frameIndex, glm::mat4 const &view, glm::mat4 const &projection, glm::mat4 const &prevViewProj, float const time);
 
 	void update_texture_resources(SPoGameObjectResources &resources, SPoTextureCollectionResources &textureCollectionResources, SPoTextureCollectionState &textureCollectionState, SPoGameObjectState &inOutState, SPoGameObjectSettings const &settings,
 		int const frameIndex);

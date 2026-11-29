@@ -1,4 +1,5 @@
-// Full-screen debug visualisation of the fog pipeline's scene inputs.
+// Full-screen present / debug visualisation pass: draws the final image (or a debug source)
+// into the swapchain's MSAA colour target, which the ImGui pass then resolves.
 // Compiled offline by compile_fog_shaders.bat:
 //   debug_view.vs.spv (entry vsMain, stage vertex)
 //   debug_view.fs.spv (entry fsMain, stage fragment)
@@ -10,7 +11,8 @@
 static const uint MODE_DEPTH  = 1; // single-sample resolved scene depth, linearised
 static const uint MODE_MOTION = 2; // RG16F screen-space motion (current UV - previous UV)
 static const uint MODE_SHADOW = 3; // shadow map depth (already linear: orthographic)
-static const uint MODE_COLOR  = 4; // RGBA16F half-res buffers (fog etc.), rgb shown directly
+static const uint MODE_COLOR  = 4; // RGBA16F buffers (final image, fog in-scatter), rgb * scale
+static const uint MODE_ALPHA  = 5; // alpha channel (fog transmittance)
 
 struct DebugPushConstants
 {
@@ -68,6 +70,10 @@ float4 fsMain(VsOut input) : SV_Target
     else if (pc.mode == MODE_SHADOW)
     {
         c = float3(pow(saturate(s.r), max(pc.scale, 1e-3)));
+    }
+    else if (pc.mode == MODE_ALPHA)
+    {
+        c = float3(s.a);
     }
     else
     {
