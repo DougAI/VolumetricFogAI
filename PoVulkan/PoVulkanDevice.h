@@ -10,6 +10,7 @@
 #include "PoVulkanPipeline.h"
 #include "PoGui.h"
 #include "PoGpuCaps.h"
+#include "PoGpuTimer.h"
 
 #include <array>
 #include <vector>
@@ -30,6 +31,7 @@ struct SPoVulkanWindowSettings
 	SPoVulkanSwapchainSettings mSwapchain;
 	std::array<SPoGameObjectSettings, NPoGameObjectBehavior::gk_max_game_objects> mGameObjects;
 	SPoGuiSettings mGui;
+	SPoGpuTimerSettings mGpuTimer;
 	SPoVulkanPipelineSettings mPipeline = {};
 	static int const skMaxShaders = 10;
 };
@@ -44,6 +46,7 @@ struct SPoVulkanWindowState
 	SSwapchainSupportDetails mSwapchainSupportDetails = {};
 	SPoWindowId mUniqueId = {};
 	SPoGuiState mGui = {};
+	SPoGpuTimerState mGpuTimer = {};
 };
 
 struct SPoVulkanWindowResources
@@ -61,6 +64,7 @@ struct SPoVulkanWindowResources
 	std::vector<VkFence> mInFlightFences;
 	std::array<SPoGameObjectResources, NPoGameObjectBehavior::gk_max_game_objects> mGameObjects;
 	SPoGuiResources mGui = {};
+	SPoGpuTimerResources mGpuTimer = {};
 };
 
 struct SPoVulkanDeviceSettings

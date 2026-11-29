@@ -75,6 +75,9 @@
     <ClCompile Include="PoGpuCaps.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="PoGpuTimer.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="PoGui.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -180,6 +183,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="PoGpuCaps.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="PoGpuTimer.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="PoGui.h">

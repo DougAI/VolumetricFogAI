@@ -149,6 +149,7 @@ copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang-compiler.dll" "$(
     <ClCompile Include="PoGame.cpp" />
     <ClCompile Include="PoGameObject.cpp" />
     <ClCompile Include="PoGpuCaps.cpp" />
+    <ClCompile Include="PoGpuTimer.cpp" />
     <ClCompile Include="PoGui.cpp" />
     <ClCompile Include="PoMaterial.cpp" />
     <ClCompile Include="PoMesh.cpp" />
@@ -180,6 +181,7 @@ copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang-compiler.dll" "$(
     <ClInclude Include="PoGlfw.h" />
     <ClInclude Include="PoGlm.h" />
     <ClInclude Include="PoGpuCaps.h" />
+    <ClInclude Include="PoGpuTimer.h" />
     <ClInclude Include="PoGui.h" />
     <ClInclude Include="PoMaterial.h" />
     <ClInclude Include="PoMath.h" />

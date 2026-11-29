@@ -323,6 +323,25 @@ namespace NPoAppPrivate
 				ImGui::EndChild();
 				ImGui::End();
 			}
+			{
+				// GPU timing overlay, pinned to the top-left of the main window
+				ImGuiViewport const *pMainViewport = ImGui::GetMainViewport();
+				ImGui::SetNextWindowPos(ImVec2(pMainViewport->WorkPos.x + 10.0f, pMainViewport->WorkPos.y + 10.0f), ImGuiCond_Always);
+				ImGui::SetNextWindowViewport(pMainViewport->ID);
+				ImGui::SetNextWindowBgAlpha(0.75f);
+				ImGuiWindowFlags const overlayFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+					ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
+				if (ImGui::Begin("GPU timings", nullptr, overlayFlags))
+				{
+					SPoGpuCaps const &caps = state.mDevice.mGpuCaps;
+					ImGui::Text("%s", caps.mDeviceName.c_str());
+					ImGui::Text("coopMat %s | fp16 %s | memModel %s", caps.mHasCoopMat ? "yes" : "no",
+						caps.mHasFloat16 ? "yes" : "no", caps.mHasMemoryModel ? "yes" : "no");
+					ImGui::Text("CPU frame %.2f ms", state.mDeltaTime * 1000.0f);
+					NPoGpuTimerBehavior::draw_imgui(windowRenderState.mGpuTimer);
+				}
+				ImGui::End();
+			}
 			ImGui::Render();
 			if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
 			{

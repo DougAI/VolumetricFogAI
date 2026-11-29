@@ -628,9 +628,12 @@ namespace NPoVulkanDevicePrivate
 		VkExtent2D const &swapChainExtent, VkFormat const colorFormat, VkFormat const depthFormat,
 		SPoMeshCollectionResources &meshCollectionResources, SPoMeshCollectionState &meshCollectionState,
 		std::array<SPoGameObjectResources, NPoGameObjectBehavior::gk_max_game_objects> &gameObjectsResources,
-		std::array<SPoGameObjectState, NPoGameObjectBehavior::gk_max_game_objects> &gameObjectsState)
+		std::array<SPoGameObjectState, NPoGameObjectBehavior::gk_max_game_objects> &gameObjectsState,
+		SPoGpuTimerState &gpuTimerState, SPoGpuTimerResources const &gpuTimerResources)
 	{
 		NPoVulkanDeviceBehavior::begin_command_buffer(commandBuffer, /*flags*/0);
+		NPoGpuTimerBehavior::begin_frame(gpuTimerState, gpuTimerResources, commandBuffer, static_cast<uint32_t>(currentFrame));
+		int const sceneScope = NPoGpuTimerBehavior::begin_scope(gpuTimerState, gpuTimerResources, commandBuffer, "scene");
 
 		NPoVulkanDeviceBehavior::transition_image_layout_command(commandBuffer, swapChainResolveImage, colorFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 1);
 		NPoVulkanDeviceBehavior::transition_image_layout_command(commandBuffer, swapChainColorImage, colorFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 1);
@@ -643,6 +646,7 @@ namespace NPoVulkanDevicePrivate
 		draw_scene(commandBuffer, meshCollectionResources, meshCollectionState, gameObjectsResources, gameObjectsState, swapChainExtent, currentFrame);
 
 		vkCmdEndRendering(commandBuffer);
+		NPoGpuTimerBehavior::end_scope(gpuTimerState, gpuTimerResources, commandBuffer, sceneScope);
 
 		//NPoVulkanDeviceBehavior::transition_image_layout_command(commandBuffer, swapChainResolveImage, colorFormat, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 1);
 		if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS)
@@ -1448,6 +1452,10 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 
 	create_sync_objects(windowResources.mImageAvailableSemaphores, windowResources.mRenderFinishedSemaphores, windowResources.mInFlightFences, inOutResources.mLogicalDevice, windowState.mSwapchain.mImageCount);
 
+	SPoGpuCaps const &caps = inOutState.mGpuCaps;
+	windowState.mGpuTimer = NPoGpuTimerBehavior::init(windowResources.mGpuTimer, inOutResources.mLogicalDevice, windowState.mSwapchain.mImageCount,
+		caps.mTimestampsSupported, caps.mTimestampPeriodNs, caps.mTimestampValidBits);
+
 	windowState.mGui = NPoGuiBehavior::init(windowResources.mGui, windowSettings.mGui, inOutResources.mLogicalDevice, extent.width, extent.height, pWindow, state.mSurfaceFormat.format, VK_API_VERSION_1_4, state.mInstance, state.mPhysicalDevice, windowResources.mCommandPool, state.mQueueFamilyIndices.graphicsFamily.value(), state.mGraphicsQueue, windowState.mSwapchain.mImageCount, windowState.mSwapchain.mImageCount, state.mMsaaCount, inOutResources.mCache, state.mDepthFormat);
 }
 
@@ -1497,6 +1505,7 @@ void NPoVulkanDeviceBehavior::close_window(SPoVulkanDeviceResources &inOutResour
 		vkDestroyFence(inOutResources.mLogicalDevice, windowResources.mInFlightFences[i], nullptr);
 	}
 
+	NPoGpuTimerBehavior::cleanup(windowResources.mGpuTimer, windowState.mGpuTimer, inOutResources.mLogicalDevice);
 	vkDestroyCommandPool(inOutResources.mLogicalDevice, windowResources.mCommandPool, nullptr);
 	vkDestroySurfaceKHR(inOutState.mInstance, windowResources.mSurface, nullptr);
 
@@ -1521,6 +1530,8 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 		int &currentFrame = windowState.mCurrentFrame;
 		VkDevice device = inOutResources.mLogicalDevice;
 		vkWaitForFences(inOutResources.mLogicalDevice, 1, &windowResources.mInFlightFences[currentFrame], VK_TRUE, UINT64_MAX);
+		// this slot's previous submission is complete: read back its timestamps before they get reset
+		NPoGpuTimerBehavior::collect(windowState.mGpuTimer, windowResources.mGpuTimer, device, static_cast<uint32_t>(currentFrame), windowSettings.mGpuTimer);
 
 		uint32_t imageIndex;
 		VkResult result = vkAcquireNextImageKHR(device, windowResources.mSwapchain.mSwapchain, UINT64_MAX, windowResources.mImageAvailableSemaphores[currentFrame], VK_NULL_HANDLE, &imageIndex);
@@ -1570,7 +1581,8 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 			windowResources.mSwapchain.mColorImage, windowResources.mSwapchain.mImages[imageIndex], windowResources.mSwapchain.mDepthImage,
 			windowState.mSwapchain.mExtent, inOutState.mSurfaceFormat.format, inOutState.mDepthFormat,
 			inOutResources.mMeshCollection, inOutState.mMeshCollection,
-			windowResources.mGameObjects, windowState.mGameObjects);
+			windowResources.mGameObjects, windowState.mGameObjects,
+			windowState.mGpuTimer, windowResources.mGpuTimer);
 
 		NPoGuiBehavior::draw(windowResources.mGui, windowResources.mSwapchain.mImages[imageIndex], windowResources.mSwapchain.mColorImage, windowResources.mSwapchain.mDepthImage,
 			windowResources.mSwapchain.mSwapchainImageViews[imageIndex], windowResources.mSwapchain.mColorImageView, windowResources.mSwapchain.mDepthImageView, windowState.mSwapchain.mExtent, inOutState.mSurfaceFormat.format, inOutState.mDepthFormat, currentFrame);
