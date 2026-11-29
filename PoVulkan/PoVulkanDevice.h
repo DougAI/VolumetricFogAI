@@ -9,6 +9,7 @@
 #include "PoSlang.h"
 #include "PoVulkanPipeline.h"
 #include "PoGui.h"
+#include "PoGpuCaps.h"
 
 #include <array>
 #include <vector>
@@ -85,6 +86,7 @@ struct SPoVulkanDeviceState
 	VkInstance mInstance = VK_NULL_HANDLE;
 
 	VkPhysicalDevice mPhysicalDevice = VK_NULL_HANDLE;
+	SPoGpuCaps mGpuCaps = {};
 	SQueueFamilyIndices mQueueFamilyIndices = {};
 	// note this is managed by the logical device
 	VkQueue mGraphicsQueue;

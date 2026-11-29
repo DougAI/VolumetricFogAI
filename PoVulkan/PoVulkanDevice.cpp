@@ -12,6 +12,8 @@
 #include <ios>
 #include <fstream>
 #include <slang-cpp-types-core.h>
+#include <cstdlib>
+#include <cstring>
 
 
 /* Implementation for vulkan device behavior.
@@ -163,12 +165,21 @@ namespace NPoVulkanDevicePrivate
 
 		std::multimap<int, VkPhysicalDevice> candidates;
 
+		// Optional override: set PO_GPU to a case-sensitive substring of the device name (e.g. "MX550", "4080", "Intel").
+		char gpuOverride[256] = {};
+		size_t gpuOverrideLength = 0;
+		getenv_s(&gpuOverrideLength, gpuOverride, sizeof(gpuOverride), "PO_GPU");
 		for (const auto &device : devices)
 		{
 			if (int score = rate_device_suitability(surface, device, settings))
 			{
+				VkPhysicalDeviceProperties props;
+				vkGetPhysicalDeviceProperties(device, &props);
+				if (gpuOverride[0] != '\0' && std::strstr(props.deviceName, gpuOverride) != nullptr)
+				{
+					score += 1000000;
+				}
 				candidates.insert({ score, device });
-				break;
 			}
 		}
 
@@ -223,14 +234,24 @@ namespace NPoVulkanDevicePrivate
 
 		createInfo.pEnabledFeatures = &deviceFeatures;
 
-		createInfo.enabledExtensionCount = static_cast<uint32_t>(settings.mDeviceExtensions.size());
-		createInfo.ppEnabledExtensionNames = settings.mDeviceExtensions.data();
+		SPoGpuCaps const &caps = inOutState.mGpuCaps;
+		std::vector<const char *> deviceExtensions = settings.mDeviceExtensions;
+		NPoGpuCapsBehavior::append_device_extensions(deviceExtensions, caps);
+		createInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
+		createInfo.ppEnabledExtensionNames = deviceExtensions.data();
+
+		// optional: cooperative matrix (tensor cores) for the neural fog 1x1 convolutions
+		VkPhysicalDeviceCooperativeMatrixFeaturesKHR coopMatFeatures = {};
+		coopMatFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+		coopMatFeatures.cooperativeMatrix = VK_TRUE;
+		coopMatFeatures.cooperativeMatrixRobustBufferAccess = VK_FALSE;
 
 		VkPhysicalDeviceVulkan13Features vulkanFeatures13 = {};
 		vulkanFeatures13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
 		vulkanFeatures13.synchronization2 = true;
 		vulkanFeatures13.dynamicRendering = true;
 		vulkanFeatures13.pipelineCreationCacheControl = true;
+		vulkanFeatures13.pNext = caps.mHasCoopMat ? &coopMatFeatures : nullptr;
 
 		VkPhysicalDeviceVulkan12Features vulkanFeatures12 = {};
 		vulkanFeatures12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -240,6 +261,10 @@ namespace NPoVulkanDevicePrivate
 		vulkanFeatures12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
 		vulkanFeatures12.descriptorBindingVariableDescriptorCount = VK_TRUE;
 		vulkanFeatures12.bufferDeviceAddress = VK_TRUE;
+		// core 1.2 equivalents of VK_KHR_shader_float16_int8 and VK_KHR_vulkan_memory_model
+		vulkanFeatures12.shaderFloat16 = caps.mHasFloat16 ? VK_TRUE : VK_FALSE;
+		vulkanFeatures12.vulkanMemoryModel = caps.mHasMemoryModel ? VK_TRUE : VK_FALSE;
+		vulkanFeatures12.vulkanMemoryModelDeviceScope = caps.mHasMemoryModelDeviceScope ? VK_TRUE : VK_FALSE;
 		VkPhysicalDeviceVulkan11Features vulkanFeatures11 = {};
 		vulkanFeatures11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
 		vulkanFeatures11.pNext = &vulkanFeatures12;
@@ -1376,6 +1401,8 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 		inOutState.mSurfaceFormat = NPoVulkanSwapchainBehavior::choose_swap_surface_format(windowState.mSwapchainSupportDetails.mFormats);
 		inOutState.mDepthFormat = find_depth_format(inOutState.mPhysicalDevice);
 
+		inOutState.mGpuCaps = NPoGpuCapsBehavior::query(inOutState.mInstance, inOutState.mPhysicalDevice, inOutState.mQueueFamilyIndices.graphicsFamily.value());
+		NPoGpuCapsBehavior::log(inOutState.mGpuCaps);
 		create_logical_device(inOutResources.mLogicalDevice, inOutState, settings, inOutState.mQueueFamilyIndices);
 		create_command_pool(inOutResources.mCommandPool, inOutResources.mLogicalDevice, inOutState.mQueueFamilyIndices);
 		inOutState.mTextureCollection = NPoTextureBehavior::init_collection(inOutResources.mTextureCollection, inOutResources.mLogicalDevice, inOutState.mPhysicalDevice, inOutResources.mCommandPool, inOutState.mGraphicsQueue, inOutState.mMemoryProperties);
