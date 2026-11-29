@@ -10,19 +10,22 @@ namespace NPoVulkanPipelineStatePrivate
         SPoSlangState &slangState, SPoSlangResources &slangResources,
         VkSampleCountFlagBits const msaaSamples, VkFormat const colorFormat, VkFormat const depthFormat)
     {
-        //++(state.mCurrentGeneration);
-        //int const generationIndex = state.mCurrentGeneration % SPoVulkanPipelineSettings::skMaxPipelines;
-        //VkPipeline &graphicsPipeline = resources.mPipeline[generationIndex];
-        //VkPipelineLayout &pipelineLayout = resources.mPipelineLayout[generationIndex];
-        //if (state.mCurrentGeneration >= SPoVulkanPipelineSettings::skMaxPipelines)
-        //{
-        //    vkDestroyPipeline(device, graphicsPipeline, nullptr);
-        //    vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
-        //}
-        //NPoVulkanDeviceBehavior::create_dynamic_graphics_pipeline(pipelineLayout, graphicsPipeline,
-        //    cache, device, descriptorSetLayout,
-        //    slangState, slangResources, state.mShaderPath.c_str(),
-        //    msaaSamples, colorFormat, depthFormat);
+        // Pipeline layouts come from Slang reflection and are owned by the Slang shader module
+        // (destroyed in NPoSlangBehavior on reload/cleanup). Pipelines here only borrow them.
+        ++(state.mCurrentGeneration);
+        int const generationIndex = state.mCurrentGeneration % SPoVulkanPipelineSettings::skMaxPipelines;
+        VkPipeline &graphicsPipeline = resources.mPipeline[generationIndex];
+        VkPipelineLayout &pipelineLayout = resources.mPipelineLayout[generationIndex];
+        if (state.mCurrentGeneration >= SPoVulkanPipelineSettings::skMaxPipelines)
+        {
+            vkDestroyPipeline(device, graphicsPipeline, nullptr);
+            graphicsPipeline = VK_NULL_HANDLE;
+            pipelineLayout = VK_NULL_HANDLE;
+        }
+        NPoVulkanDeviceBehavior::create_dynamic_graphics_pipeline(pipelineLayout, graphicsPipeline,
+            cache, device, descriptorSetLayout,
+            slangState, slangResources, state.mShaderPath.c_str(),
+            msaaSamples, colorFormat, depthFormat);
     }
 }
 
@@ -51,14 +54,14 @@ void NPoVulkanPipelineBehavior::refresh_pipeline(SPoVulkanPipelineResources &res
     SPoSlangState &slangState, SPoSlangResources &slangResources,
     VkSampleCountFlagBits const msaaSamples, VkFormat const colorFormat, VkFormat const depthFormat)
 {
-    //if (state.mCachedShaderGeneration != slangState.mGlobalGeneration)
-    //{
-    //    state.mCachedShaderGeneration = slangState.mGlobalGeneration;
-    //    NPoVulkanPipelineStatePrivate::increment_and_generate(resources, state, settings,
-    //        cache, device, descriptorSetLayout,
-    //        slangState, slangResources,
-    //        msaaSamples, colorFormat, depthFormat);
-    //}
+    if (state.mCachedShaderGeneration != slangState.mGlobalGeneration)
+    {
+        state.mCachedShaderGeneration = slangState.mGlobalGeneration;
+        NPoVulkanPipelineStatePrivate::increment_and_generate(resources, state, settings,
+            cache, device, descriptorSetLayout,
+            slangState, slangResources,
+            msaaSamples, colorFormat, depthFormat);
+    }
 }
 
 void NPoVulkanPipelineBehavior::get_current_pipeline(VkPipelineLayout &outPiplineLayout, VkPipeline &outGraphicsPipeline, SPoVulkanPipelineResources &resources, SPoVulkanPipelineState const &state)
@@ -78,7 +81,7 @@ void NPoVulkanPipelineBehavior::cleanup(SPoVulkanPipelineResources &inOutResourc
     for (int index = 0; index < num; ++index)
     {
         vkDestroyPipeline(inOutState.mDevice, inOutResources.mPipeline[index], nullptr);
-        vkDestroyPipelineLayout(inOutState.mDevice, inOutResources.mPipelineLayout[index], nullptr);
+        // layout is owned by the Slang module, not destroyed here
     }
     inOutResources = {};
     inOutState = {};

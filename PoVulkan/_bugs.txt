@@ -17,3 +17,12 @@ validation layer: vkQueueSubmit(): pSubmits[0] performs a layout transition on p
 The Vulkan spec states: Use of a presentable image must occur only after the image is returned by vkAcquireNextImageKHR, and before it is released by vkQueuePresentKHR. This includes transitioning the image layout and rendering commands (https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainKHR.html#_description)
 validation layer: vkQueueSubmit(): pSubmits[0] performs a layout transition on presentable VkImage 0x1050000000105, but the image has not been acquired from VkSwapchainKHR 0x1020000000102 (either never or since the last present operation).
 The Vulkan spec states: Use of a presentable image must occur only after the image is returned by vkAcquireNextImageKHR, and before it is released by vkQueuePresentKHR. This includes transitioning the image layout and rendering commands (https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainKHR.html#_description)
+
+11/29/2026 Bug 02 - Open (deferred)
+
+On the NVIDIA MX550 (not on Intel Iris Xe) the validation layer reports ~1/sec:
+VUID-vkQueueSubmit-pSignalSemaphores-00067 "semaphore ... may still be in use by VkSwapchainKHR".
+Cause (likely): Dear ImGui multi-viewport. The floating "My First Tool" window is its own OS window/swapchain and
+imgui_impl_vulkan.cpp rotates FrameSemaphores by SemaphoreIndex (SemaphoreCount = ImageCount + 1) instead of indexing
+the render-finished semaphore by acquired image index. Our main swapchain already uses one semaphore per image.
+Fix options: disable ImGuiConfigFlags_ViewportsEnable (PoGui.cpp) or update vendored imgui. Left as-is for now.

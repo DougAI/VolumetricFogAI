@@ -317,7 +317,8 @@ namespace NPoVulkanDevicePrivate
 		uboLayoutBinding.binding = 0;
 		uboLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		uboLayoutBinding.descriptorCount = 1;
-		uboLayoutBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+		// must match the Slang-reflected set layout (program-wide stage flags) for descriptor-set compatibility
+		uboLayoutBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 		uboLayoutBinding.pImmutableSamplers = nullptr;
 
 		VkDescriptorSetLayoutBinding samplerLayoutBinding{};
@@ -325,7 +326,7 @@ namespace NPoVulkanDevicePrivate
 		samplerLayoutBinding.descriptorCount = 1;
 		samplerLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 		samplerLayoutBinding.pImmutableSamplers = nullptr;
-		samplerLayoutBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+		samplerLayoutBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
 		std::array<VkDescriptorSetLayoutBinding, 2> bindings = { uboLayoutBinding, samplerLayoutBinding };
 
@@ -1443,6 +1444,11 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 			inOutResources.mLogicalDevice, inOutResources.mTextureCollection, inOutState.mTextureCollection,
 			layouts, windowResources.mDescriptorPool, state.mMemoryProperties, windowState.mSwapchain.mImageCount, textureSettingsDefault.mPath.c_str());
 		windowState.mGameObjects[i].mShader = settings.mSlang.mSlangDefaultShader;
+		if (i == 0)
+		{
+			// start with the default mesh visible so there is real scene depth without touching the GUI
+			windowState.mGameObjects[i].mModel = settings.mMeshCollection.mMesh.mDefaultPath;
+		}
 		windowState.mGameObjects[i].mPipeline = NPoVulkanPipelineBehavior::init(windowResources.mGameObjects[i].mPipeline, windowSettings.mPipeline, inOutResources.mCache, inOutResources.mLogicalDevice, windowResources.mDescriptorSetLayout,
 			inOutState.mSlang, inOutResources.mSlang, settings.mSlang.mSlangDefaultShader,
 			state.mMsaaCount, state.mSurfaceFormat.format, state.mDepthFormat);
