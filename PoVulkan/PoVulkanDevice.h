@@ -132,7 +132,10 @@ namespace NPoVulkanDeviceBehavior
 	void begin_command_buffer(VkCommandBuffer commandBuffer, VkCommandBufferUsageFlags const flags);
 	void begin_rendering(VkCommandBuffer commandBuffer, VkImage swapChainResolveImage, VkImage swapChainColorImage, VkImageView swapChainResolveImageView, VkImageView swapChainColorImageView, VkImageView swapChainDepthImageView, VkExtent2D const extent, VkFormat const colorFormat, VkClearValue const *pColorClear, VkClearValue const *pDepthClear);
 
-
+	void create_dynamic_graphcs_pipeline_from_layouts(VkPipeline &outGraphicsPipeline, VkPipelineLayout const pipelineLayout,
+		VkPipelineCache cache, VkDevice device,
+		SPoSlangState const &slangState, SPoSlangResources &slangResources, char const *pShaderFile,
+		VkSampleCountFlagBits const msaaSamples, VkFormat const colorFormat, VkFormat const depthFormat);
 	void create_dynamic_graphics_pipeline(VkPipelineLayout &outPipelineLayout, VkPipeline &outGraphicsPipeline,
 		VkPipelineCache cache, VkDevice device, VkDescriptorSetLayout descriptorSetLayout,
 		SPoSlangState const &slangState, SPoSlangResources &slangResources, char const *pShaderFile,

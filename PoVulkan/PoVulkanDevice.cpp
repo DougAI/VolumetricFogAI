@@ -797,12 +797,13 @@ void NPoVulkanDeviceBehavior::begin_rendering(VkCommandBuffer commandBuffer, VkI
 	vkCmdBeginRendering(commandBuffer, &renderInfo);
 }
 
-
-void NPoVulkanDeviceBehavior::create_dynamic_graphics_pipeline(VkPipelineLayout &outPipelineLayout, VkPipeline &outGraphicsPipeline,
-	VkPipelineCache cache, VkDevice device, VkDescriptorSetLayout descriptorSetLayout,
+void NPoVulkanDeviceBehavior::create_dynamic_graphcs_pipeline_from_layouts(VkPipeline &outGraphicsPipeline,
+	VkPipelineCache cache, VkDevice device,
 	SPoSlangState const &slangState, SPoSlangResources &slangResources, char const *pShaderFile,
 	VkSampleCountFlagBits const msaaSamples, VkFormat const colorFormat, VkFormat const depthFormat)
 {
+	VkPipelineLayout layout;
+	NPoSlangBehavior::get_current_graphics_layout(layout, slangState, slangResources, pShaderFile);
 	VkShaderModule slangVert;
 	VkShaderModule slangFrag;
 	NPoSlangBehavior::get_current_graphics_shaders(slangVert, slangFrag, slangState, slangResources, pShaderFile);
@@ -910,18 +911,6 @@ void NPoVulkanDeviceBehavior::create_dynamic_graphics_pipeline(VkPipelineLayout 
 	colorBlending.blendConstants[2] = 0.0f;
 	colorBlending.blendConstants[3] = 0.0f;
 
-	VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
-	pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-	pipelineLayoutInfo.setLayoutCount = 1;
-	pipelineLayoutInfo.pSetLayouts = &descriptorSetLayout;
-	pipelineLayoutInfo.pushConstantRangeCount = 0;
-	pipelineLayoutInfo.pPushConstantRanges = nullptr;
-
-	if (vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &outPipelineLayout) != VK_SUCCESS)
-	{
-		throw std::runtime_error("failed to create pipeline layout!");
-	}
-
 	// Provide information for dynamic rendering
 	VkPipelineRenderingCreateInfo pipelineCreate = {};
 	pipelineCreate.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR;
@@ -946,7 +935,7 @@ void NPoVulkanDeviceBehavior::create_dynamic_graphics_pipeline(VkPipelineLayout 
 	pipelineInfo.pDepthStencilState = &depthStencil;
 	pipelineInfo.pColorBlendState = &colorBlending;
 	pipelineInfo.pDynamicState = &dynamicState;
-	pipelineInfo.layout = outPipelineLayout;
+	pipelineInfo.layout = layout;
 
 	pipelineInfo.renderPass = VK_NULL_HANDLE;
 	pipelineInfo.subpass = 0;
@@ -967,6 +956,18 @@ void NPoVulkanDeviceBehavior::create_dynamic_graphics_pipeline(VkPipelineLayout 
 			throw std::runtime_error("failed to create graphics pipeline");
 		}
 	}
+}
+
+
+void NPoVulkanDeviceBehavior::create_dynamic_graphics_pipeline(VkPipelineLayout &outPipelineLayout, VkPipeline &outGraphicsPipeline,
+	VkPipelineCache cache, VkDevice device, VkDescriptorSetLayout descriptorSetLayout,
+	SPoSlangState const &slangState, SPoSlangResources &slangResources, char const *pShaderFile,
+	VkSampleCountFlagBits const msaaSamples, VkFormat const colorFormat, VkFormat const depthFormat)
+{
+	create_dynamic_graphcs_pipeline_from_layouts(outGraphicsPipeline, outPipelineLayout,
+		cache, device,
+		slangState, slangResources, pShaderFile,
+		msaaSamples, colorFormat, depthFormat);
 }
 
 void NPoVulkanDeviceBehavior::transition_image_layout(VkDevice device, VkCommandPool commandPool, VkQueue graphicsQueue, VkImage image, VkFormat format, VkImageLayout oldLayout, VkImageLayout newLayout, uint32_t mipLevels)
@@ -1374,7 +1375,9 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 		inOutState.mTextureCollection = NPoTextureBehavior::init_collection(inOutResources.mTextureCollection, inOutResources.mLogicalDevice, inOutState.mPhysicalDevice, inOutResources.mCommandPool, inOutState.mGraphicsQueue, inOutState.mMemoryProperties);
 		inOutState.mMeshCollection = NPoMeshBehavior::init_collection(inOutResources.mMeshCollection, inOutResources.mLogicalDevice, inOutState.mPhysicalDevice, inOutResources.mCommandPool, inOutState.mGraphicsQueue, inOutState.mMemoryProperties);
 		NPoMeshBehavior::refresh_mesh_asset(inOutResources.mMeshCollection, inOutState.mMeshCollection, settings.mMeshCollection.mMesh.mDefaultPath.c_str());
-		inOutState.mSlang = NPoSlangBehavior::init(inOutResources.mSlang, settings.mSlang, inOutResources.mLogicalDevice);
+		VkPhysicalDeviceProperties deviceProperties;
+		vkGetPhysicalDeviceProperties(inOutState.mPhysicalDevice, &deviceProperties);
+		inOutState.mSlang = NPoSlangBehavior::init(inOutResources.mSlang, settings.mSlang, inOutResources.mLogicalDevice, deviceProperties.limits);
 		create_pipeline_cache(inOutResources.mCache, inOutResources.mLogicalDevice, settings.mCachePath);
 		
 	}
@@ -1399,7 +1402,6 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 	VkSampler defaultTextureSampler = defaultTextureResource.mSampler;
 	for (int i = 0; i < windowState.mGameObjects.size(); ++i)
 	{
-		auto pipeline = windowState.mGameObjects[i].mPipeline;
 		windowState.mGameObjects[i] = NPoGameObjectBehavior::init(windowResources.mGameObjects[i], settings.mWindowsSettings.mGameObjects[i],
 			inOutResources.mLogicalDevice, inOutResources.mTextureCollection, inOutState.mTextureCollection,
 			layouts, windowResources.mDescriptorPool, state.mMemoryProperties, windowState.mSwapchain.mImageCount, textureSettingsDefault.mPath.c_str());

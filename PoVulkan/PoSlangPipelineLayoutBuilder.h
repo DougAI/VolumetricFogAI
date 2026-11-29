@@ -266,7 +266,7 @@ namespace NPoPipelineLayoutBuilder
 			add_ranges(description, pProgram->getGlobalParamsTypeLayout(), defaultSet, programStages, outParameters.mGlobals);
 			for (SlangUInt i = 0; i < pProgram->getEntryPointCount(); ++i)
 			{
-				auto pEntryPoint= pProgram->getEntryPointByIndex(i);
+				auto pEntryPoint = pProgram->getEntryPointByIndex(i);
 				auto object = std::make_shared<SShaderObject>(pEntryPoint->getTypeLayout());
 				add_ranges(description, pEntryPoint->getTypeLayout(), defaultSet, shader_stage(pEntryPoint->getStage()), object);
 				outParameters.mEntryPoints.push_back(object);
@@ -299,6 +299,37 @@ namespace NPoPipelineLayoutBuilder
 	{
 		SProgramParameters outParameters;
 		return NPrivate::build_layout_description_private(outParameters, pProgram);
+	}
+
+
+	inline void build_layouts(std::vector<VkDescriptorSetLayout> &outSets, VkPipelineLayout &outPipeline,
+		VkDevice device, VkPhysicalDeviceLimits &limits, SLayoutDescription const &description)
+	{
+		if (description.mSets.size() > limits.maxBoundDescriptorSets)
+			throw std::runtime_error("Layout exceeds max bound descriptor sets");
+		for (auto const &range : description.mPushConstants)
+		{
+			if (uint64_t(range.offset) + range.size > limits.maxPushConstantsSize)
+				throw std::runtime_error("Layout exceeds max push constants size");
+		}
+		//CPipelineLayouts result(device);
+		// Allocate storage before creating handes, so allocation failure cannot leak them.
+		outSets.resize(description.mSets.size(), VK_NULL_HANDLE);
+		for (size_t i = 0; i < description.mSets.size(); ++i)
+		{
+			VkDescriptorSetLayoutCreateInfo info = {};
+			info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+			info.bindingCount = checked_count(description.mSets[i].size());
+			info.pBindings = description.mSets[i].data();
+			check_vk(vkCreateDescriptorSetLayout(device, &info, nullptr, &outSets[i]), "vkCreateDescriptorSetLayout");
+		}
+		VkPipelineLayoutCreateInfo info = {};
+		info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+		info.setLayoutCount = checked_count(outSets.size());
+		info.pSetLayouts = outSets.data();
+		info.pushConstantRangeCount = checked_count(description.mPushConstants.size());
+		info.pPushConstantRanges = description.mPushConstants.data();
+		check_vk(vkCreatePipelineLayout(device, &info, nullptr, &outPipeline), "vkCreatePipelineLayout");
 	}
 
 	class CPipelineLayouts

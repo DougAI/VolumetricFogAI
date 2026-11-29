@@ -207,6 +207,36 @@ namespace NPoSlangPrivate
 			poModule.mGraphicsProgram.mpComponent.setNull();
 			poModule.mComputeProgram.mpComponent.setNull();
 			poModule.mpModule.setNull();
+			if (poModule.mGraphicsProgram.mPipelineLayout != VK_NULL_HANDLE)
+			{
+				vkDestroyPipelineLayout(device, poModule.mGraphicsProgram.mPipelineLayout, nullptr);
+				poModule.mGraphicsProgram.mPipelineLayout = VK_NULL_HANDLE;
+			}
+			if (poModule.mComputeProgram.mPipelineLayout != VK_NULL_HANDLE)
+			{
+				vkDestroyPipelineLayout(device, poModule.mComputeProgram.mPipelineLayout, nullptr);
+				poModule.mComputeProgram.mPipelineLayout = VK_NULL_HANDLE;
+			}
+			if (poModule.mGraphicsProgram.mPipeline != VK_NULL_HANDLE)
+			{
+				vkDestroyPipeline(device, poModule.mGraphicsProgram.mPipeline, nullptr);
+				poModule.mGraphicsProgram.mPipeline = VK_NULL_HANDLE;
+			}
+			if (poModule.mComputeProgram.mPipeline != VK_NULL_HANDLE)
+			{
+				vkDestroyPipeline(device, poModule.mComputeProgram.mPipeline, nullptr);
+				poModule.mComputeProgram.mPipeline = VK_NULL_HANDLE;
+			}
+			for (int i = 0; i < poModule.mGraphicsProgram.mSetLayouts.size(); ++i)
+			{
+				vkDestroyDescriptorSetLayout(device, poModule.mGraphicsProgram.mSetLayouts[i], nullptr);
+				poModule.mGraphicsProgram.mSetLayouts[i] = VK_NULL_HANDLE;
+			}
+			for (int i = 0; i < poModule.mComputeProgram.mSetLayouts.size(); ++i)
+			{
+				vkDestroyDescriptorSetLayout(device, poModule.mComputeProgram.mSetLayouts[i], nullptr);
+				poModule.mComputeProgram.mSetLayouts[i] = VK_NULL_HANDLE;
+			}
 		}
 		inOutModules = {};
 	}
@@ -270,7 +300,7 @@ namespace NPoSlangPrivate
 			{
 				if (pTypeLayout->getKind() == slang::TypeReflection::Kind::Array)
 				{
-					count = pTypeLayout->getElementCount();
+					count = static_cast<int>(pTypeLayout->getElementCount());
 					pTypeLayout = pTypeLayout->getElementTypeLayout();
 				}
 				SPoShaderProgramParameters &parameters = inOutParameters.emplace_back(pTypeLayout->getKind());
@@ -293,7 +323,7 @@ namespace NPoSlangPrivate
 					std::tuple<slang::TypeLayoutReflection *, char const *, int> &pair = hierarchy.back();
 					int &nextIndex = std::get<int>(pair);
 					slang::TypeLayoutReflection *pParent = std::get<slang::TypeLayoutReflection *>(pair);
-					if (nextIndex < pParent->getFieldCount())
+					if (nextIndex < static_cast<int>(pParent->getFieldCount()))
 					{
 						pReflection = pParent->getFieldByIndex(nextIndex);
 						++nextIndex;
@@ -356,7 +386,7 @@ namespace NPoSlangPrivate
 		while (pReflection != nullptr)
 		{
 			SPoShaderProgramParametersNode *pParentNode = nullptr;
-			for (int i = hierarchy.size() - 2; i >= 0; --i)
+			for (int i = static_cast<int>(hierarchy.size()) - 2; i >= 0; --i)
 			{
 				pParentNode = std::get<SPoShaderProgramParametersNode *>(hierarchy[i]);
 				if (pParentNode != nullptr)
@@ -371,7 +401,7 @@ namespace NPoSlangPrivate
 			{
 				if (pTypeLayout->getKind() == slang::TypeReflection::Kind::Array)
 				{
-					count = pTypeLayout->getElementCount();
+					count = static_cast<int>(pTypeLayout->getElementCount());
 					pTypeLayout = pTypeLayout->getElementTypeLayout();
 				}
 				SPoShaderProgramParameters &parameters = pParentNode->mChildren.emplace_back(std::make_unique<SPoShaderProgramParametersNode>(SPoShaderProgramParameters{ pTypeLayout->getKind()})).get()->mValue;
@@ -391,7 +421,7 @@ namespace NPoSlangPrivate
 					std::tuple<slang::TypeLayoutReflection *, SPoShaderProgramParametersNode *, int> &pair = hierarchy.back();
 					int &nextIndex = std::get<int>(pair);
 					slang::TypeLayoutReflection *pParent = std::get<slang::TypeLayoutReflection *>(pair);
-					if (nextIndex < pParent->getFieldCount())
+					if (nextIndex < static_cast<int>(pParent->getFieldCount()))
 					{
 						pReflection = pParent->getFieldByIndex(nextIndex);
 						++nextIndex;
@@ -494,7 +524,7 @@ namespace NPoSlangPrivate
 				output.append(pName);
 				if (pTypeLayout->getKind() == slang::TypeReflection::Kind::Array)
 				{
-					int const numElements = pTypeLayout->getElementCount();
+					int const numElements = static_cast<int>(pTypeLayout->getElementCount());
 					char number[13] = { '\0' };
 					sprintf_s(number, 12, "[%d]", numElements);
 					output.append(number);
@@ -515,7 +545,7 @@ namespace NPoSlangPrivate
 					std::tuple<slang::TypeLayoutReflection *, int> &pair = hierarchy.back();
 					int &nextIndex = std::get<int>(pair);
 					slang::TypeLayoutReflection *pParent = std::get<slang::TypeLayoutReflection *>(pair);
-					if (nextIndex < pParent->getFieldCount())
+					if (nextIndex < static_cast<int>(pParent->getFieldCount()))
 					{
 						pReflection = pParent->getFieldByIndex(nextIndex);
 						++nextIndex;
@@ -817,6 +847,8 @@ namespace NPoSlangPrivate
 			VkShaderModule &vertexModule = poSession.mShaderModules[shaderIndex].mVertexShaderModule;
 			VkShaderModule &fragmentModule = poSession.mShaderModules[shaderIndex].mFragmentShaderModule;
 			VkShaderModule &computeModule = poSession.mShaderModules[shaderIndex].mComputeShaderModule;
+			SPoSlangProgram &graphicsProgram = poSession.mShaderModules[shaderIndex].mGraphicsProgram;
+			SPoSlangProgram &computeProgram = poSession.mShaderModules[shaderIndex].mComputeProgram;
 			Slang::ComPtr<slang::IComponentType> &pGraphicsProgram = poSession.mShaderModules[shaderIndex].mGraphicsProgram.mpComponent;
 			Slang::ComPtr<slang::IComponentType> &pComputeProgram = poSession.mShaderModules[shaderIndex].mComputeProgram.mpComponent;
 			if (isExistingShader)
@@ -836,8 +868,8 @@ namespace NPoSlangPrivate
 					vkDestroyShaderModule(inOutState.mDevice, computeModule, nullptr);
 					computeModule = VK_NULL_HANDLE;
 				}
-				pGraphicsProgram.setNull();
-				pComputeProgram.setNull();
+				graphicsProgram.mpComponent.setNull();
+				computeProgram.mpComponent.setNull();
 			}
 			bool const hasVertexShader = is_shader_flag_present(flags, EPoShaderFlags::Vertex);
 			if (hasVertexShader)
@@ -849,13 +881,17 @@ namespace NPoSlangPrivate
 				fragmentModule = create_shader_module(inOutState.mDevice, fragmentCode);
 				if (hasVertexShader)
 				{
-					pGraphicsProgram = std::move(composedGraphicsProgram);
+					graphicsProgram.mDescription = NPoPipelineLayoutBuilder::build_layout_description(graphicsProgram.mParameters, composedGraphicsProgram->getLayout());
+					graphicsProgram.mpComponent = std::move(composedGraphicsProgram);
+					NPoPipelineLayoutBuilder::build_layouts(graphicsProgram.mSetLayouts, graphicsProgram.mPipelineLayout, inOutState.mDevice, inOutState.mLimits, graphicsProgram.mDescription);
 				}
 			}
 			if (is_shader_flag_present(flags, EPoShaderFlags::Compute))
 			{
 				computeModule = create_shader_module(inOutState.mDevice, computeCode);
-				pComputeProgram = std::move(composedComputeProgram);
+				computeProgram.mDescription = NPoPipelineLayoutBuilder::build_layout_description(computeProgram.mParameters, composedComputeProgram->getLayout());
+				computeProgram.mpComponent = std::move(composedComputeProgram);
+				NPoPipelineLayoutBuilder::build_layouts(computeProgram.mSetLayouts, computeProgram.mPipelineLayout, inOutState.mDevice, inOutState.mLimits, computeProgram.mDescription);
 			}
 			poSession.mShaderModules[shaderIndex].mpModule = slangModule;
 			flags |= changedFlags;
@@ -864,11 +900,12 @@ namespace NPoSlangPrivate
 	}
 
 }
-SPoSlangState NPoSlangBehavior::init(SPoSlangResources &outResources, SPoSlangSettings const &settings, VkDevice device)
+SPoSlangState NPoSlangBehavior::init(SPoSlangResources &outResources, SPoSlangSettings const &settings, VkDevice device, VkPhysicalDeviceLimits const &limits)
 {
 	using namespace NPoSlangPrivate;
 	SPoSlangState state = {};
 	state.mDevice = device;
+	state.mLimits = limits;
 
     auto result = slang::createGlobalSession(&(settings.mGlobalDescription), outResources.mpGlobalSession.writeRef());
     if (!SLANG_SUCCEEDED(result))
@@ -932,6 +969,32 @@ void NPoSlangBehavior::get_current_graphics_shaders(VkShaderModule &outVertex, V
 	}
 	// TODO : add missing shader material so that it is obvious it's not intended to have this
 	get_current_default_shaders(outVertex, outFragment, state, resources);
+}
+
+void NPoSlangBehavior::get_current_graphics_layout(VkPipelineLayout &outLayout, SPoSlangState const &state, SPoSlangResources &resources, char const *pShaderFile)
+{
+	using namespace NPoSlangPrivate;
+	int const shaderIndex = get_index_of_shader(state.mShaderCollection.mPaths, pShaderFile);
+	bool const isExistingShader = shaderIndex >= 0;
+	SPoSlangShaderModule const *poModule;
+	if (SPoShaderUpdateInfo const *pUpdateInfo = get_shader_data(poModule, resources, state, pShaderFile))
+	{
+		if (is_shader_flag_present(pUpdateInfo->mFlags, EPoShaderFlags::VertexAndFragment))
+		{
+			outLayout = poModule->mGraphicsProgram.mPipelineLayout;
+			return;
+		}
+	}
+	for (int i = 0; i < state.mShaderCollection.mUpdateInfo.size(); ++i)
+	{
+		if (is_shader_flag_present(state.mShaderCollection.mUpdateInfo[i].mFlags,
+			EPoShaderFlags::VertexAndFragment))
+		{
+			outLayout = resources.mGraphicsSession.mShaderModules[i].mGraphicsProgram.mPipelineLayout;
+			return;
+		}
+	}
+	throw std::runtime_error("failed to get currrent default graphics shaders!");
 }
 
 SPoShaderUpdateInfo const *NPoSlangBehavior::get_shader_data(SPoSlangShaderModule const *&outPoModule, SPoSlangResources const &resources, SPoSlangState const &state, char const *pShaderFile)

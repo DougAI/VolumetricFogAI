@@ -192,6 +192,10 @@ namespace NPoReflectionDemo
 			{
 				if (pObject->mUniformBuffer)
 				{
+					// This / memory creation / mapping / memcpy / [inputs: bytes.data() , bytes.size()]
+					// will all be handled by the frame context
+					// and return this {buffer, offset, size} for the shader cursor
+					// to which it will perform the write_range
 					VkBuffer buffer;
 					VkDeviceMemory memory;
 					void *pMapped;

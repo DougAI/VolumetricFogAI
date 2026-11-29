@@ -8,6 +8,13 @@
 #include <string>
 #include <filesystem>
 
+
+// TODO : Will want to be able to dynamically build the vertex information
+// Should be able to query the shader for all types and sizes required
+// Then should be able to map these to VkVertexInputAttributeDescriptions
+// When loading the model info in, will need to be able to detect when there is 
+// missing data and fill in with defaults.
+
 struct Vertex
 {
 	glm::vec3 pos;

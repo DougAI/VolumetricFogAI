@@ -77,6 +77,7 @@ struct SPoSlangState
 	VkDevice mDevice = VK_NULL_HANDLE;
 	SPoShaderCollectionState mShaderCollection = {};
 	int mGlobalGeneration = -1;
+	VkPhysicalDeviceLimits mLimits = {};
 };
 
 struct SPoSlangProgram
@@ -84,6 +85,9 @@ struct SPoSlangProgram
 	Slang::ComPtr<slang::IComponentType> mpComponent = nullptr;
 	NPoPipelineLayoutBuilder::SProgramParameters mParameters;
 	NPoPipelineLayoutBuilder::SLayoutDescription mDescription;
+	std::vector<VkDescriptorSetLayout> mSetLayouts;
+	VkPipelineLayout mPipelineLayout = VK_NULL_HANDLE;
+	VkPipeline mPipeline = VK_NULL_HANDLE;
 };
 
 struct SPoSlangShaderModule
@@ -111,11 +115,12 @@ struct SPoSlangResources
 
 namespace NPoSlangBehavior
 {
-	SPoSlangState init(SPoSlangResources &outResources, SPoSlangSettings const &settings, VkDevice device);
+	SPoSlangState init(SPoSlangResources &outResources, SPoSlangSettings const &settings, VkDevice device, VkPhysicalDeviceLimits const &limits);
 	bool refresh_compute_shader(SPoSlangResources &inOutResources, SPoSlangState &inOutState, char const *slangShaderPath);
 	bool refresh_graphics_shader(SPoSlangResources &inOutResources, SPoSlangState &inOutState, char const *slangShaderPath);
 	void get_current_compute_shader(VkShaderModule &outCompute, Slang::ComPtr<slang::IComponentType> &pOutCompositeProgram, SPoSlangState const &state, SPoSlangResources &resources, char const *pShaderFile);
 	void get_current_graphics_shaders(VkShaderModule &outVertex, VkShaderModule &outFragment, SPoSlangState const &state, SPoSlangResources &resources, char const *pShaderFile);
+	void get_current_graphics_layout(VkPipelineLayout &outLayout, SPoSlangState const &state, SPoSlangResources &resources, char const *pShaderFile);
 	SPoShaderUpdateInfo const *get_shader_data(SPoSlangShaderModule const *&outPoModule, SPoSlangResources const &resources, SPoSlangState const &state, char const *slangShaderPath);
 	void get_current_default_shaders(VkShaderModule &outVertex, VkShaderModule &outFragment, SPoSlangState const &state, SPoSlangResources &resources);
 	void cleanup(SPoSlangResources &inOutResources, SPoSlangState &inOutState, SPoSlangSettings const &settings);

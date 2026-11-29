@@ -1,0 +1,69 @@
+============= NEURAL VOLUMETRIC FOG DENOISER / UPSCALER — PROJECT PLAN =============
+CS6882 Final. Drafted 2026-11-29 by Claude with Doug.
+
+Deliverables: working real-time demo in PoVulkan, plus a report with methodology,
+citations, related-work analysis, quantitative performance + accuracy numbers, and a
+qualitative comparison against modern volumetric fog techniques.
+
+Targets:
+  - Low end:  laptop GeForce MX550 (Turing TU117, no tensor cores)
+  - High end: desktop RTX 4080 (Ada, tensor cores, VK_KHR_cooperative_matrix 16x16x16 FP16)
+
+Key risk up front: the MX550 most likely does NOT expose VK_KHR_cooperative_matrix
+(NVIDIA only exposes it on tensor-core GPUs). So the U-Net pass gets two code paths
+chosen at pipeline-build time: CoopMat (4080) and a plain FP16/FP32 scalar path (MX550).
+Same weight buffer layout for both. The < 0.5 ms budget is the 4080 goal; on the MX550
+we report what we actually get and may drop the internal resolution.
+
+-------------------------------------------------------------------------------------
+STEP 1 — Engine groundwork, 1-spp fog, and a reference/dataset renderer
+-------------------------------------------------------------------------------------
+  [ ] Device: query + enable cooperative matrix, shaderFloat16, vulkanMemoryModel when
+      present; log vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR; fall back cleanly.
+  [ ] GPU timestamp queries per pass (needed for every perf number in the report).
+  [ ] Scene inputs: directional-light shadow map, per-pixel motion vectors,
+      previous-frame depth, half-res offscreen RGBA16F targets.
+  [ ] Pass 1: 1-spp ray-marched fog (Slang compute), blue-noise jitter, half res.
+  [ ] Reference mode: same marcher, many spp + progressive accumulation on a frozen
+      frame, full res. This is the ground truth.
+  [ ] Dataset capture: scripted camera paths; per frame dump noisy input, depth,
+      motion, and reference to disk (.exr or raw half) for training.
+  Done when: fog renders live, reference mode converges, a few thousand frames captured.
+
+-------------------------------------------------------------------------------------
+STEP 2 — Train the network offline (PyTorch)
+-------------------------------------------------------------------------------------
+  [ ] Recurrent U-Net exactly as specified (16 -> 32 -> 64, 3x3 depthwise + 1x1
+      pointwise, LeakyReLU, 16-ch padded in/out, KPCN head: 9 kernel + alpha + 4 hidden).
+  [ ] Python versions of reprojection, kernel apply, and bilateral upsample so training
+      sees the same math as the shaders.
+  [ ] Loss: L1 spatial + temporal gradient loss; train on short frame sequences.
+  [ ] Exporter: pad/swizzle 1x1 weights into 16x16 FP16 blocks matching CoopMat loads.
+  [ ] Non-neural baseline (temporal accumulation + bilateral upsample) for comparison.
+  Done when: offline PSNR/SSIM/FLIP beat the baseline on held-out sequences.
+
+-------------------------------------------------------------------------------------
+STEP 3 — Real-time inference in PoVulkan
+-------------------------------------------------------------------------------------
+  [ ] Pass 2: depth-aware temporal reprojection + disocclusion mask.
+  [ ] Pass 3: U-Net in Slang — groupshared depthwise 3x3, CoopMat 1x1 (4080) and
+      scalar 1x1 (MX550); KPCN apply, history blend, bilateral upscale to full res.
+  [ ] Descriptor sets/layouts per pass (no bindless), sync2 barriers, dispatch sizes.
+  [ ] Correctness check: dump a frame and compare shader output vs PyTorch (tolerance).
+  [ ] ImGui toggles: neural / baseline / reference / raw 1-spp, timings overlay.
+  Done when: demo runs on both GPUs and matches PyTorch within FP16 tolerance.
+
+-------------------------------------------------------------------------------------
+STEP 4 — Evaluation and report
+-------------------------------------------------------------------------------------
+  [ ] Accuracy: PSNR, SSIM, FLIP vs reference; temporal stability (frame-difference
+      error / flicker) on moving-camera sequences.
+  [ ] Performance: per-pass ms on MX550 and 4080, resolution sweep, CoopMat vs scalar.
+  [ ] Comparison: froxel volumetric fog (Wronski 2014; Hillaire 2015 / Frostbite),
+      plain temporal accumulation, SVGF-style filtering; qualitative image grid.
+  [ ] Write-up with citations: KPCN (Bako 2017), recurrent denoising autoencoder
+      (Chaitanya 2017), SVGF (Schied 2017), neural upscaling/TAA work, coop-matrix docs.
+  Done when: report draft + figures + demo video.
+
+Open questions for Doug: due date; whether a simple froxel fog baseline implemented in
+PoVulkan is worth the time vs. comparing against published numbers.
