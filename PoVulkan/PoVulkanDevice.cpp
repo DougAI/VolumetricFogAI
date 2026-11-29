@@ -797,13 +797,17 @@ void NPoVulkanDeviceBehavior::begin_rendering(VkCommandBuffer commandBuffer, VkI
 	vkCmdBeginRendering(commandBuffer, &renderInfo);
 }
 
-void NPoVulkanDeviceBehavior::create_dynamic_graphcs_pipeline_from_layouts(VkPipeline &outGraphicsPipeline,
+void NPoVulkanDeviceBehavior::create_dynamic_graphcs_pipeline_from_layouts(VkPipeline &outGraphicsPipeline, VkPipelineLayout const pipelineLayout,
 	VkPipelineCache cache, VkDevice device,
 	SPoSlangState const &slangState, SPoSlangResources &slangResources, char const *pShaderFile,
 	VkSampleCountFlagBits const msaaSamples, VkFormat const colorFormat, VkFormat const depthFormat)
 {
-	VkPipelineLayout layout;
-	NPoSlangBehavior::get_current_graphics_layout(layout, slangState, slangResources, pShaderFile);
+	// Use the caller-provided layout; fall back to the reflected Slang layout when none is given.
+	VkPipelineLayout layout = pipelineLayout;
+	if (layout == VK_NULL_HANDLE)
+	{
+		NPoSlangBehavior::get_current_graphics_layout(layout, slangState, slangResources, pShaderFile);
+	}
 	VkShaderModule slangVert;
 	VkShaderModule slangFrag;
 	NPoSlangBehavior::get_current_graphics_shaders(slangVert, slangFrag, slangState, slangResources, pShaderFile);
@@ -964,6 +968,8 @@ void NPoVulkanDeviceBehavior::create_dynamic_graphics_pipeline(VkPipelineLayout 
 	SPoSlangState const &slangState, SPoSlangResources &slangResources, char const *pShaderFile,
 	VkSampleCountFlagBits const msaaSamples, VkFormat const colorFormat, VkFormat const depthFormat)
 {
+	// Layout now comes from Slang reflection (owned by the Slang module, not the caller).
+	NPoSlangBehavior::get_current_graphics_layout(outPipelineLayout, slangState, slangResources, pShaderFile);
 	create_dynamic_graphcs_pipeline_from_layouts(outGraphicsPipeline, outPipelineLayout,
 		cache, device,
 		slangState, slangResources, pShaderFile,
