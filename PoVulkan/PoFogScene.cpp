@@ -1234,12 +1234,14 @@ void NPoFogSceneBehavior::record_reference_samples(VkCommandBuffer cmd, SPoFogSc
 }
 
 void NPoFogSceneBehavior::record_fog(VkCommandBuffer cmd, SPoFogSceneState &inOutState, SPoFogSceneResources const &resources, uint32_t frameIndex,
-	SPoGpuTimerState &timerState, SPoGpuTimerResources const &timerResources)
+	SPoGpuTimerState &timerState, SPoGpuTimerResources const &timerResources,
+	bool renderNoisy, uint32_t referenceSamples, bool resetReference)
 {
 	using namespace NPoFogScenePrivate;
 	VkDescriptorSet const fogSet = resources.mFogSets[frameIndex * 2 + current_depth_index(inOutState)];
 
 	// --- Pass 1: 1-spp half-res ray march
+	if (renderNoisy)
 	{
 		int const scope = NPoGpuTimerBehavior::begin_scope(timerState, timerResources, cmd, "fog 1spp");
 		// WAR/WAW vs. last frame's composite/present reads and this image's previous write
@@ -1261,12 +1263,15 @@ void NPoFogSceneBehavior::record_fog(VkCommandBuffer cmd, SPoFogSceneState &inOu
 		NPoGpuTimerBehavior::end_scope(timerState, timerResources, cmd, scope);
 	}
 
-	// --- progressive full-res reference (interactive)
-	if (inOutState.mReferenceActive && inOutState.mReferenceSamples < inOutState.mReferenceTarget)
+	// --- progressive full-res reference (interactive accumulation or capture)
+	if (resetReference)
+	{
+		inOutState.mReferenceSamples = 0;
+	}
+	if (referenceSamples > 0)
 	{
 		int const scope = NPoGpuTimerBehavior::begin_scope(timerState, timerResources, cmd, "fog reference");
-		uint32_t const count = std::min(inOutState.mReferencePerFrame, inOutState.mReferenceTarget - inOutState.mReferenceSamples);
-		record_reference_samples(cmd, inOutState, resources, frameIndex, count);
+		record_reference_samples(cmd, inOutState, resources, frameIndex, referenceSamples);
 		NPoGpuTimerBehavior::end_scope(timerState, timerResources, cmd, scope);
 	}
 

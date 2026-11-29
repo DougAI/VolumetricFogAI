@@ -258,9 +258,11 @@ namespace NPoFogSceneBehavior
 	void begin_scene_rendering(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources,
 		VkClearValue const &colorClear, VkClearValue const &depthClear);
 	void end_scene_rendering(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources);
-	// noisy fog + reference samples + composite (each in its own GPU timer scope)
+	// 1-spp fog (if renderNoisy) + 'referenceSamples' reference samples (reset first if asked) + composite,
+	// each in its own GPU timer scope.
 	void record_fog(VkCommandBuffer cmd, SPoFogSceneState &inOutState, SPoFogSceneResources const &resources, uint32_t frameIndex,
-		SPoGpuTimerState &timerState, SPoGpuTimerResources const &timerResources);
+		SPoGpuTimerState &timerState, SPoGpuTimerResources const &timerResources,
+		bool renderNoisy, uint32_t referenceSamples, bool resetReference);
 	// Records 'count' reference samples (used by both the interactive accumulation and capture).
 	void record_reference_samples(VkCommandBuffer cmd, SPoFogSceneState &inOutState, SPoFogSceneResources const &resources, uint32_t frameIndex, uint32_t count);
 	void record_present(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources,

@@ -341,6 +341,7 @@ namespace NPoAppPrivate
 					NPoGpuTimerBehavior::draw_imgui(windowRenderState.mGpuTimer);
 					ImGui::Separator();
 					NPoFogSceneBehavior::draw_imgui(windowRenderState.mFogScene);
+					NPoFogCaptureBehavior::draw_imgui(windowRenderState.mFogCapture);
 				}
 				ImGui::End();
 			}

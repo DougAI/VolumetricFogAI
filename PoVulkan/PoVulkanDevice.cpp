@@ -674,29 +674,35 @@ namespace NPoVulkanDevicePrivate
 		std::array<SPoGameObjectState, NPoGameObjectBehavior::gk_max_game_objects> &gameObjectsState,
 		SPoGpuTimerState &gpuTimerState, SPoGpuTimerResources const &gpuTimerResources,
 		SPoFogSceneState &fogState, SPoFogSceneResources const &fogResources, SPoFogSceneSettings const &fogSettings,
-		std::vector<SPoFogDrawItem> const &fogDrawItems)
+		std::vector<SPoFogDrawItem> const &fogDrawItems,
+		SPoFogFramePlan const &plan, SPoFogCaptureState &captureState, SPoFogCaptureResources const &captureResources)
 	{
 		NPoVulkanDeviceBehavior::begin_command_buffer(commandBuffer, /*flags*/0);
 		NPoGpuTimerBehavior::begin_frame(gpuTimerState, gpuTimerResources, commandBuffer, static_cast<uint32_t>(currentFrame));
 		uint32_t const frameIndex = static_cast<uint32_t>(currentFrame);
 
-		// 1) directional-light shadow map
-		int const shadowScope = NPoGpuTimerBehavior::begin_scope(gpuTimerState, gpuTimerResources, commandBuffer, "shadow map");
-		NPoFogSceneBehavior::record_shadow_pass(commandBuffer, fogState, fogResources, fogSettings, fogDrawItems);
-		NPoGpuTimerBehavior::end_scope(gpuTimerState, gpuTimerResources, commandBuffer, shadowScope);
+		if (plan.mRenderScene)
+		{
+			// 1) directional-light shadow map
+			int const shadowScope = NPoGpuTimerBehavior::begin_scope(gpuTimerState, gpuTimerResources, commandBuffer, "shadow map");
+			NPoFogSceneBehavior::record_shadow_pass(commandBuffer, fogState, fogResources, fogSettings, fogDrawItems);
+			NPoGpuTimerBehavior::end_scope(gpuTimerState, gpuTimerResources, commandBuffer, shadowScope);
 
-		// 2) scene at the internal resolution: colour (RGBA16F), motion (RG16F), depth (D32, ping-pong)
-		int const sceneScope = NPoGpuTimerBehavior::begin_scope(gpuTimerState, gpuTimerResources, commandBuffer, "scene");
-		std::array<VkClearValue, 2> clearValues{};
-		clearValues[0].color = { {0.0f, 0.0f, 0.0f, 1.0f} };
-		clearValues[1].depthStencil = { 1.0f, 0 };
-		NPoFogSceneBehavior::begin_scene_rendering(commandBuffer, fogState, fogResources, clearValues[0], clearValues[1]);
-		draw_scene(commandBuffer, meshCollectionResources, meshCollectionState, gameObjectsResources, gameObjectsState, fogState.mExtent, currentFrame);
-		NPoFogSceneBehavior::end_scene_rendering(commandBuffer, fogState, fogResources);
-		NPoGpuTimerBehavior::end_scope(gpuTimerState, gpuTimerResources, commandBuffer, sceneScope);
+			// 2) scene at the internal resolution: colour (RGBA16F), motion (RG16F), depth (D32, ping-pong)
+			int const sceneScope = NPoGpuTimerBehavior::begin_scope(gpuTimerState, gpuTimerResources, commandBuffer, "scene");
+			std::array<VkClearValue, 2> clearValues{};
+			clearValues[0].color = { {0.0f, 0.0f, 0.0f, 1.0f} };
+			clearValues[1].depthStencil = { 1.0f, 0 };
+			NPoFogSceneBehavior::begin_scene_rendering(commandBuffer, fogState, fogResources, clearValues[0], clearValues[1]);
+			draw_scene(commandBuffer, meshCollectionResources, meshCollectionState, gameObjectsResources, gameObjectsState, fogState.mExtent, currentFrame);
+			NPoFogSceneBehavior::end_scene_rendering(commandBuffer, fogState, fogResources);
+			NPoGpuTimerBehavior::end_scope(gpuTimerState, gpuTimerResources, commandBuffer, sceneScope);
+		}
 
-		// 3) fog: 1-spp half-res march (+ reference samples), composite (own timer scopes)
-		NPoFogSceneBehavior::record_fog(commandBuffer, fogState, fogResources, frameIndex, gpuTimerState, gpuTimerResources);
+		// 3) fog: 1-spp half-res march, reference samples, composite (own timer scopes); capture copies
+		NPoFogSceneBehavior::record_fog(commandBuffer, fogState, fogResources, frameIndex, gpuTimerState, gpuTimerResources,
+			plan.mRenderScene, plan.mReferenceSamples, plan.mResetReference);
+		NPoFogCaptureBehavior::record_readback(commandBuffer, plan, captureState, captureResources, fogState, fogResources);
 
 		// 4) present the final image (or a debug view) into the swapchain's MSAA target; ImGui draws on top
 		NPoVulkanDeviceBehavior::transition_image_layout_command(commandBuffer, swapChainResolveImage, colorFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 1);
@@ -1496,6 +1502,8 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 	windowState.mFogScene = NPoFogSceneBehavior::init(windowResources.mFogScene, windowSettings.mFogScene, inOutResources.mLogicalDevice,
 		state.mMemoryProperties, inOutResources.mCache, windowResources.mCommandPool, state.mGraphicsQueue,
 		windowState.mSwapchain.mExtent, state.mMsaaCount, state.mSurfaceFormat.format, state.mDepthFormat, windowState.mSwapchain.mImageCount);
+	windowState.mFogCapture = NPoFogCaptureBehavior::init(windowResources.mFogCapture, windowSettings.mFogCapture, inOutResources.mLogicalDevice,
+		state.mMemoryProperties, windowState.mFogScene);
 
 	// hard coded game objects not a big deal for now we'll figure out the structure later
 	// TODO : Figure out the structure 
@@ -1577,6 +1585,7 @@ void NPoVulkanDeviceBehavior::close_window(SPoVulkanDeviceResources &inOutResour
 	}
 
 	NPoGpuTimerBehavior::cleanup(windowResources.mGpuTimer, windowState.mGpuTimer, inOutResources.mLogicalDevice);
+	NPoFogCaptureBehavior::cleanup(windowResources.mFogCapture, windowState.mFogCapture, inOutResources.mLogicalDevice);
 	NPoFogSceneBehavior::cleanup(windowResources.mFogScene, windowState.mFogScene, inOutResources.mLogicalDevice);
 	vkDestroyCommandPool(inOutResources.mLogicalDevice, windowResources.mCommandPool, nullptr);
 	vkDestroySurfaceKHR(inOutState.mInstance, windowResources.mSurface, nullptr);
@@ -1640,19 +1649,19 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 				windowState.mFogScene.mSceneMsaa, gk_po_scene_color_format, inOutState.mDepthFormat);
 		}
 		SPoFogSceneState &fogState = windowState.mFogScene;
-		// simulation clock: real time while interactive, frozen while the reference accumulates
+		// frame driver: sim clock (real time interactively, fixed dt when capturing), camera path, capture work
 		static auto sLastClock = std::chrono::high_resolution_clock::now();
 		auto const nowClock = std::chrono::high_resolution_clock::now();
 		float const realDt = std::chrono::duration<float>(nowClock - sLastClock).count();
 		sLastClock = nowClock;
-		float const simTime = fogState.mReferenceActive ? fogState.mSimTime : fogState.mSimTime + realDt;
-		uint64_t const simFrame = fogState.mReferenceActive ? fogState.mSimFrame : fogState.mSimFrame + 1;
+		SPoFogFramePlan const plan = NPoFogCaptureBehavior::plan_frame(windowState.mFogCapture, windowSettings.mFogCapture, fogState, realDt);
+		float const simTime = plan.mSimTime;
+		uint64_t const simFrame = plan.mSimFrame;
 
-		glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
-		static float sFov = 90.0f;
+		glm::mat4 view = plan.mView;
 		float const nearPlane = 0.1f;
 		float const farPlane = 10.0f;
-		glm::mat4 projection = glm::perspective(glm::radians(sFov), fogState.mExtent.width / (float)fogState.mExtent.height, nearPlane, farPlane);
+		glm::mat4 projection = glm::perspective(glm::radians(plan.mFovDegrees), fogState.mExtent.width / (float)fogState.mExtent.height, nearPlane, farPlane);
 		projection[1][1] *= -1.0;
 		glm::mat4 const prevViewProj = fogState.mHasPrevViewProj ? fogState.mPrevViewProj : projection * view;
 		for (int i = 0; i < NPoGameObjectBehavior::gk_max_game_objects; ++i)
@@ -1671,8 +1680,12 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 			inOutResources.mMeshCollection, inOutState.mMeshCollection,
 			windowResources.mGameObjects, windowState.mGameObjects,
 			windowState.mGpuTimer, windowResources.mGpuTimer,
-			fogState, windowResources.mFogScene, windowSettings.mFogScene, fogDrawItems);
-		NPoFogSceneBehavior::end_frame(fogState);
+			fogState, windowResources.mFogScene, windowSettings.mFogScene, fogDrawItems,
+			plan, windowState.mFogCapture, windowResources.mFogCapture);
+		if (plan.mAdvance)
+		{
+			NPoFogSceneBehavior::end_frame(fogState);
+		}
 
 		NPoGuiBehavior::draw(windowResources.mGui, windowResources.mSwapchain.mImages[imageIndex], windowResources.mSwapchain.mColorImage, windowResources.mSwapchain.mDepthImage,
 			windowResources.mSwapchain.mSwapchainImageViews[imageIndex], windowResources.mSwapchain.mColorImageView, windowResources.mSwapchain.mDepthImageView, windowState.mSwapchain.mExtent, inOutState.mSurfaceFormat.format, inOutState.mDepthFormat, currentFrame);
@@ -1737,6 +1750,12 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 		else if (result != VK_SUCCESS)
 		{
 			throw std::runtime_error("failed to present swap chain image!");
+		}
+
+		// capture: wait for the copies of this frame and write them out
+		if (NPoFogCaptureBehavior::after_submit(windowState.mFogCapture, windowResources.mFogCapture, device, plan, fogState))
+		{
+			glfwSetWindowShouldClose(windowState.mpWindow, GLFW_TRUE);
 		}
 
 		windowState.mCurrentFrame = (windowState.mCurrentFrame + 1) % imageCount;
