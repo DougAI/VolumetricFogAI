@@ -427,3 +427,5 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
+# fog shaders are compiled to SPIR-V by a pre-build step
+PoVulkan/shaders/fog/*.spv

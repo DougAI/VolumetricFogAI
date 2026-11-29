@@ -113,6 +113,10 @@
       <AdditionalLibraryDirectories>C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glfw-3.4.bin.WIN64\lib-vc2022;C:\VulkanSDK\1.4.350.0\Lib;C:\GitPackages\slang-2026.19-windows-x86_64\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>vulkan-1.lib;glfw3.lib;slang.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
+    <PreBuildEvent>
+      <Command>call "$(ProjectDir)shaders\fog\compile_fog_shaders.bat"</Command>
+      <Message>Compile fog Slang shaders to SPIR-V</Message>
+    </PreBuildEvent>
     <PostBuildEvent>
       <Command>copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang.dll" "$(TargetDir)"
 copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang-compiler.dll" "$(TargetDir)" </Command>
@@ -137,6 +141,10 @@ copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang-compiler.dll" "$(
       <AdditionalLibraryDirectories>C:\Users\dpola\Documents\Visual Studio 2022\Libraries\glfw-3.4.bin.WIN64\lib-vc2022;C:\VulkanSDK\1.4.350.0\Lib;C:\GitPackages\slang-2026.19-windows-x86_64\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>vulkan-1.lib;glfw3.lib;slang.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
+    <PreBuildEvent>
+      <Command>call "$(ProjectDir)shaders\fog\compile_fog_shaders.bat"</Command>
+      <Message>Compile fog Slang shaders to SPIR-V</Message>
+    </PreBuildEvent>
     <PostBuildEvent>
       <Command>copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang.dll" "$(TargetDir)"
 copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang-compiler.dll" "$(TargetDir)" </Command>
@@ -148,6 +156,7 @@ copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang-compiler.dll" "$(
     <ClCompile Include="PoFrameContext.cpp" />
     <ClCompile Include="PoGame.cpp" />
     <ClCompile Include="PoGameObject.cpp" />
+    <ClCompile Include="PoFogScene.cpp" />
     <ClCompile Include="PoGpuCaps.cpp" />
     <ClCompile Include="PoGpuTimer.cpp" />
     <ClCompile Include="PoGui.cpp" />
@@ -180,6 +189,7 @@ copy /y "C:\GitPackages\slang-2026.19-windows-x86_64\bin\slang-compiler.dll" "$(
     <ClInclude Include="PoGameObject.h" />
     <ClInclude Include="PoGlfw.h" />
     <ClInclude Include="PoGlm.h" />
+    <ClInclude Include="PoFogScene.h" />
     <ClInclude Include="PoGpuCaps.h" />
     <ClInclude Include="PoGpuTimer.h" />
     <ClInclude Include="PoGui.h" />

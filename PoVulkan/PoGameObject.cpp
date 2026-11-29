@@ -90,7 +90,7 @@ SPoGameObjectState NPoGameObjectBehavior::init(SPoGameObjectResources &outResour
     return state;
 }
 
-void NPoGameObjectBehavior::update_uniform_buffers(SPoGameObjectResources &resources, SPoGameObjectState const &state, SPoGameObjectSettings const &settings, int const frameIndex, glm::mat4 const &view, glm::mat4 const &projection)
+void NPoGameObjectBehavior::update_uniform_buffers(SPoGameObjectResources &resources, SPoGameObjectState const &state, SPoGameObjectSettings const &settings, int const frameIndex, glm::mat4 const &view, glm::mat4 const &projection, glm::mat4 const &prevViewProj)
 {
 	static auto startTime = std::chrono::high_resolution_clock::now();
 
@@ -112,6 +112,12 @@ void NPoGameObjectBehavior::update_uniform_buffers(SPoGameObjectResources &resou
 	ubo.view = view;
 
 	ubo.projection = projection;
+
+	resources.mPrevModel = resources.mHasPrevModel ? resources.mCurrentModel : ubo.model;
+	resources.mCurrentModel = ubo.model;
+	resources.mHasPrevModel = true;
+	ubo.prevModel = resources.mPrevModel;
+	ubo.prevViewProj = prevViewProj;
 
 	memcpy(resources.mUniformBuffersMapped[frameIndex], &ubo, sizeof(ubo));
 }

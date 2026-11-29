@@ -339,6 +339,8 @@ namespace NPoAppPrivate
 						caps.mHasFloat16 ? "yes" : "no", caps.mHasMemoryModel ? "yes" : "no");
 					ImGui::Text("CPU frame %.2f ms", state.mDeltaTime * 1000.0f);
 					NPoGpuTimerBehavior::draw_imgui(windowRenderState.mGpuTimer);
+					ImGui::Separator();
+					NPoFogSceneBehavior::draw_imgui(windowRenderState.mFogScene);
 				}
 				ImGui::End();
 			}

@@ -38,6 +38,10 @@ struct SPoGameObjectResources
 
 	std::vector<VkDescriptorSet> mDescriptorSets;
 	SPoVulkanPipelineResources mPipeline;
+	// model matrix written by the latest update_uniform_buffers call and the one before it
+	glm::mat4 mCurrentModel = glm::mat4(1.0f);
+	glm::mat4 mPrevModel = glm::mat4(1.0f);
+	bool mHasPrevModel = false;
 };
 
 namespace NPoGameObjectBehavior
@@ -49,7 +53,7 @@ namespace NPoGameObjectBehavior
 		VkPhysicalDeviceMemoryProperties const &memoryProperties, int const numFrames, char const *pTexture);
 
 	void update_uniform_buffers(SPoGameObjectResources &resources, SPoGameObjectState const &state, SPoGameObjectSettings const &settings,
-		int const frameIndex, glm::mat4 const &view, glm::mat4 const &projection);
+		int const frameIndex, glm::mat4 const &view, glm::mat4 const &projection, glm::mat4 const &prevViewProj);
 
 	void update_texture_resources(SPoGameObjectResources &resources, SPoTextureCollectionResources &textureCollectionResources, SPoTextureCollectionState &textureCollectionState, SPoGameObjectState &inOutState, SPoGameObjectSettings const &settings,
 		int const frameIndex);
