@@ -75,6 +75,9 @@
     <ClCompile Include="PoFogCapture.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="PoFogTestScene.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="PoFogScene.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -189,6 +192,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="PoFogCapture.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="PoFogTestScene.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="PoFogScene.h">

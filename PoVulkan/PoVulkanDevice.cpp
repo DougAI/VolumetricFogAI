@@ -4,6 +4,7 @@
 #include "PoMesh.h"
 #include "PoSlang.h"
 #include "PoApp.h"
+#include "PoFogTestScene.h"
 
 #include <stdexcept>
 #include <set>
@@ -224,6 +225,7 @@ namespace NPoVulkanDevicePrivate
 		VkPhysicalDeviceFeatures deviceFeatures{};
 		deviceFeatures.samplerAnisotropy = VK_TRUE;
 		deviceFeatures.sampleRateShading = VK_TRUE;
+		deviceFeatures.independentBlend = VK_TRUE; // sky-motion pass writes only the motion attachment (core 1.0, universally supported)
 
 
 		VkDeviceCreateInfo createInfo{};
@@ -695,6 +697,7 @@ namespace NPoVulkanDevicePrivate
 			clearValues[1].depthStencil = { 1.0f, 0 };
 			NPoFogSceneBehavior::begin_scene_rendering(commandBuffer, fogState, fogResources, clearValues[0], clearValues[1]);
 			draw_scene(commandBuffer, meshCollectionResources, meshCollectionState, gameObjectsResources, gameObjectsState, fogState.mExtent, currentFrame);
+			NPoFogSceneBehavior::record_sky_motion(commandBuffer, fogState, fogResources);
 			NPoFogSceneBehavior::end_scene_rendering(commandBuffer, fogState, fogResources);
 			NPoGpuTimerBehavior::end_scope(gpuTimerState, gpuTimerResources, commandBuffer, sceneScope);
 		}
@@ -1521,6 +1524,21 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 		{
 			// start with the default mesh visible so there is real scene depth without touching the GUI
 			windowState.mGameObjects[i].mModel = settings.mMeshCollection.mMesh.mDefaultPath;
+		}
+		else if (i == 1)
+		{
+			// procedural fog test scene (ground, pillars, wall with windows), static
+			static char const *sTestScenePath = "models/fog_test_scene.obj";
+			static bool sTestSceneWritten = false;
+			if (!sTestSceneWritten)
+			{
+				int const triangles = NPoFogTestSceneBehavior::write_obj(sTestScenePath);
+				NPoMeshBehavior::refresh_mesh_asset(inOutResources.mMeshCollection, inOutState.mMeshCollection, sTestScenePath);
+				std::printf("[Fog] test scene: %s (%d triangles)\n", sTestScenePath, triangles);
+				sTestSceneWritten = true;
+			}
+			windowState.mGameObjects[i].mModel = sTestScenePath;
+			windowState.mGameObjects[i].mAnimate = false;
 		}
 		windowState.mGameObjects[i].mPipeline = NPoVulkanPipelineBehavior::init(windowResources.mGameObjects[i].mPipeline, windowSettings.mPipeline, inOutResources.mCache, inOutResources.mLogicalDevice, windowResources.mDescriptorSetLayout,
 			inOutState.mSlang, inOutResources.mSlang, settings.mSlang.mSlangDefaultShader,

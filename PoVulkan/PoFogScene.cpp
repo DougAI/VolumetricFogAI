@@ -684,6 +684,74 @@ namespace NPoFogScenePrivate
 		}
 	}
 
+	struct SSkyMotionPushConstants
+	{
+		glm::mat4 mCurrentToPreviousClip;
+		glm::vec4 mViewport;
+	};
+
+	void create_sky_motion_pipeline(SPoFogSceneResources &inOutResources, SPoFogSceneState const &state, SPoFogSceneSettings const &settings, VkDevice device, VkPipelineCache cache)
+	{
+		inOutResources.mSkyMotionPipelineLayout = create_pipeline_layout(device, VK_NULL_HANDLE, VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(SSkyMotionPushConstants));
+		VkShaderModule vs = load_shader(device, std::string(settings.mShaderDirectory) + "sky_motion.vs.spv");
+		VkShaderModule fs = load_shader(device, std::string(settings.mShaderDirectory) + "sky_motion.fs.spv");
+		VkPipelineShaderStageCreateInfo stages[2] = {};
+		stages[0] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr };
+		stages[1] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr };
+		VkPipelineVertexInputStateCreateInfo vertexInput{ VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+		VkPipelineInputAssemblyStateCreateInfo inputAssembly{ VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
+		inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+		VkPipelineViewportStateCreateInfo viewport{ VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
+		viewport.viewportCount = 1;
+		viewport.scissorCount = 1;
+		VkPipelineRasterizationStateCreateInfo raster{ VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
+		raster.polygonMode = VK_POLYGON_MODE_FILL;
+		raster.cullMode = VK_CULL_MODE_NONE;
+		raster.lineWidth = 1.0f;
+		VkPipelineMultisampleStateCreateInfo multisample{ VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
+		multisample.rasterizationSamples = state.mSceneMsaa;
+		VkPipelineDepthStencilStateCreateInfo depth{ VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
+		depth.depthTestEnable = VK_TRUE;
+		depth.depthWriteEnable = VK_FALSE;
+		depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+		std::array<VkPipelineColorBlendAttachmentState, 2> blendAttachments{};
+		blendAttachments[0].colorWriteMask = 0; // scene colour untouched
+		blendAttachments[1].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
+		VkPipelineColorBlendStateCreateInfo blend{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+		blend.attachmentCount = static_cast<uint32_t>(blendAttachments.size());
+		blend.pAttachments = blendAttachments.data();
+		VkDynamicState dynamicStates[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+		VkPipelineDynamicStateCreateInfo dynamic{ VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
+		dynamic.dynamicStateCount = 2;
+		dynamic.pDynamicStates = dynamicStates;
+		VkFormat const colorFormats[2] = { gk_po_scene_color_format, settings.mMotionFormat };
+		VkPipelineRenderingCreateInfo rendering{ VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
+		rendering.colorAttachmentCount = 2;
+		rendering.pColorAttachmentFormats = colorFormats;
+		rendering.depthAttachmentFormat = state.mDepthFormat;
+
+		VkGraphicsPipelineCreateInfo info{ VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
+		info.pNext = &rendering;
+		info.stageCount = 2;
+		info.pStages = stages;
+		info.pVertexInputState = &vertexInput;
+		info.pInputAssemblyState = &inputAssembly;
+		info.pViewportState = &viewport;
+		info.pRasterizationState = &raster;
+		info.pMultisampleState = &multisample;
+		info.pDepthStencilState = &depth;
+		info.pColorBlendState = &blend;
+		info.pDynamicState = &dynamic;
+		info.layout = inOutResources.mSkyMotionPipelineLayout;
+		VkResult const result = vkCreateGraphicsPipelines(device, cache, 1, &info, nullptr, &inOutResources.mSkyMotionPipeline);
+		vkDestroyShaderModule(device, vs, nullptr);
+		vkDestroyShaderModule(device, fs, nullptr);
+		if (result != VK_SUCCESS)
+		{
+			throw std::runtime_error("fog: failed to create sky motion pipeline");
+		}
+	}
+
 	struct SPresentPushConstants
 	{
 		uint32_t mMode;
@@ -920,6 +988,7 @@ SPoFogSceneState NPoFogSceneBehavior::init(SPoFogSceneResources &outResources, S
 	outResources.mCompositePipelineLayout = create_pipeline_layout(device, outResources.mCompositeSetLayout, VK_SHADER_STAGE_COMPUTE_BIT, sizeof(SCompositePushConstants));
 	outResources.mCompositePipeline = create_compute_pipeline(device, cache, outResources.mCompositePipelineLayout, dir + "fog_composite.cs.spv");
 	create_shadow_pipeline(outResources, settings, device, cache);
+	create_sky_motion_pipeline(outResources, state, settings, device, cache);
 	create_present_pipeline(outResources, state, settings, device, cache);
 
 	create_sized_targets(outResources, state, settings, device, memoryProperties, commandPool, queue);
@@ -960,12 +1029,12 @@ void NPoFogSceneBehavior::cleanup(SPoFogSceneResources &inOutResources, SPoFogSc
 	destroy_fog_image(inOutResources.mNoiseVolume, device);
 	destroy_mapped_buffers(inOutResources.mLightUbo, inOutResources.mLightUboMemory, device);
 	destroy_mapped_buffers(inOutResources.mFrameUbo, inOutResources.mFrameUboMemory, device);
-	for (VkPipeline pipeline : { inOutResources.mShadowPipeline, inOutResources.mPresentPipeline, inOutResources.mFogNoisyPipeline,
+	for (VkPipeline pipeline : { inOutResources.mSkyMotionPipeline, inOutResources.mShadowPipeline, inOutResources.mPresentPipeline, inOutResources.mFogNoisyPipeline,
 		inOutResources.mFogReferencePipeline, inOutResources.mCompositePipeline })
 	{
 		if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline, nullptr);
 	}
-	for (VkPipelineLayout layout : { inOutResources.mShadowPipelineLayout, inOutResources.mPresentPipelineLayout,
+	for (VkPipelineLayout layout : { inOutResources.mSkyMotionPipelineLayout, inOutResources.mShadowPipelineLayout, inOutResources.mPresentPipelineLayout,
 		inOutResources.mFogPipelineLayout, inOutResources.mCompositePipelineLayout })
 	{
 		if (layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, layout, nullptr);
@@ -1031,6 +1100,13 @@ void NPoFogSceneBehavior::update_frame(SPoFogSceneState &inOutState, SPoFogScene
 	glm::vec3 const center = 0.5f * (worldMin + worldMax);
 	float const radius = std::max(0.5f * glm::length(worldMax - worldMin), 1e-3f);
 	inOutState.mSceneSphere = glm::vec4(center, radius);
+	if (!drawItems.empty())
+	{
+		SPoFogDrawItem const &focus = drawItems.front();
+		glm::vec3 const localCenter = 0.5f * (focus.mBoundsMin + focus.mBoundsMax);
+		float const localRadius = 0.5f * glm::length(focus.mBoundsMax - focus.mBoundsMin);
+		inOutState.mFocusSphere = glm::vec4(glm::vec3(focus.mModel * glm::vec4(localCenter, 1.0f)), localRadius);
+	}
 
 	glm::vec3 const dir = glm::normalize(inOutState.mLight.mDirection);
 	glm::vec3 const up = std::abs(dir.z) > 0.99f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
@@ -1061,7 +1137,7 @@ void NPoFogSceneBehavior::update_frame(SPoFogSceneState &inOutState, SPoFogScene
 		frame.mMedium0 = glm::vec4(m.mBaseDensity, m.mHeightDensity, m.mHeightFalloff, m.mHeightReference);
 		frame.mMedium1 = glm::vec4(m.mNoiseScale, m.mNoiseStrength, m.mAnisotropy, m.mMaxDistance);
 		frame.mAlbedoAmbient = glm::vec4(m.mAlbedo, m.mAmbient);
-		frame.mWind = glm::vec4(m.mWind, 0.0f);
+		frame.mWind = glm::vec4(m.mWind, m.mNoiseDetail);
 		// R1 (golden ratio) sequence offset, computed in double so it stays precise for large frame indices
 		double const r1 = std::fmod(static_cast<double>(simFrame) * 0.61803398874989484820, 1.0);
 		frame.mDepthParams = glm::vec4(nearPlane, farPlane, 0.0f, static_cast<float>(r1));
@@ -1184,6 +1260,19 @@ void NPoFogSceneBehavior::begin_scene_rendering(VkCommandBuffer cmd, SPoFogScene
 	rendering.pColorAttachments = colors.data();
 	rendering.pDepthAttachment = &depthAttachment;
 	vkCmdBeginRendering(cmd, &rendering);
+}
+
+void NPoFogSceneBehavior::record_sky_motion(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources)
+{
+	using namespace NPoFogScenePrivate;
+	SSkyMotionPushConstants push{};
+	glm::mat4 const previous = state.mHasPrevViewProj ? state.mPrevViewProj : state.mViewProj;
+	push.mCurrentToPreviousClip = previous * glm::inverse(state.mViewProj);
+	push.mViewport = glm::vec4(float(state.mExtent.width), float(state.mExtent.height), 1.0f / float(state.mExtent.width), 1.0f / float(state.mExtent.height));
+	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, resources.mSkyMotionPipeline);
+	vkCmdPushConstants(cmd, resources.mSkyMotionPipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
+	set_viewport_scissor(cmd, state.mExtent);
+	vkCmdDraw(cmd, 3, 1, 0, 0);
 }
 
 void NPoFogSceneBehavior::end_scene_rendering(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources)
@@ -1409,12 +1498,13 @@ void NPoFogSceneBehavior::draw_imgui(SPoFogSceneState &inOutState)
 		changed |= ImGui::SliderFloat("height ref (z)", &m.mHeightReference, -2.0f, 2.0f);
 		changed |= ImGui::SliderFloat("noise scale", &m.mNoiseScale, 0.1f, 10.0f);
 		changed |= ImGui::SliderFloat("noise strength", &m.mNoiseStrength, 0.0f, 1.0f);
+		changed |= ImGui::SliderFloat("noise detail", &m.mNoiseDetail, 0.0f, 1.0f);
 		changed |= ImGui::SliderFloat("anisotropy g", &m.mAnisotropy, -0.9f, 0.95f);
 		changed |= ImGui::ColorEdit3("albedo", &m.mAlbedo.x);
 		changed |= ImGui::SliderFloat("ambient", &m.mAmbient, 0.0f, 1.0f);
 		changed |= ImGui::SliderFloat("max distance", &m.mMaxDistance, 1.0f, 50.0f);
 		int steps = static_cast<int>(m.mSteps);
-		if (ImGui::SliderInt("steps", &steps, 4, 128)) { m.mSteps = static_cast<uint32_t>(steps); changed = true; }
+		if (ImGui::SliderInt("steps", &steps, 4, 16)) { m.mSteps = static_cast<uint32_t>(steps); changed = true; }
 		int refSteps = static_cast<int>(m.mReferenceSteps);
 		if (ImGui::SliderInt("reference steps", &refSteps, 16, 512)) { m.mReferenceSteps = static_cast<uint32_t>(refSteps); changed = true; }
 		changed |= ImGui::SliderFloat3("wind", &m.mWind.x, -1.0f, 1.0f);

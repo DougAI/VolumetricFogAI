@@ -22,7 +22,7 @@ public struct FogFrame
     public float4 medium0;          // x base density, y height-fog density, z height falloff, w height reference (z)
     public float4 medium1;          // x noise scale, y noise strength, z HG anisotropy g, w max distance
     public float4 albedoAmbient;    // rgb single-scattering albedo, a ambient radiance
-    public float4 wind;             // xyz noise wind velocity, w unused
+    public float4 wind;             // xyz noise wind velocity, w detail octave amplitude
     public float4 depthParams;      // x near, y far, z unused, w per-frame R1 jitter offset in [0,1)
 };
 

@@ -92,6 +92,12 @@ float4 march(float2 uv, float depth, float jitter, uint steps)
         {
             float3 q = (p * frame.medium1.x + frame.wind.xyz * frame.cameraPosTime.w) / NOISE_TILE_CELLS;
             noise = noiseVolume.SampleLevel(q, 0.0).r;
+            if (frame.wind.w > 0.0)
+            {
+                // higher-frequency detail octave (same tileable volume, rotated offset) for sharper wisps
+                float detail = noiseVolume.SampleLevel(q * 4.37 + float3(0.31, 0.77, 0.53), 0.0).r;
+                noise = saturate(noise + frame.wind.w * (detail - 0.5));
+            }
         }
         float sigmaT = fog_density(frame, p, noise);
         if (sigmaT > 1e-6)

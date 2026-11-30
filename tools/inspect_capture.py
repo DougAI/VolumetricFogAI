@@ -41,7 +41,7 @@ def main() -> None:
         hw, hh = params["half_resolution"]
         frames = params["frames"]
         expected = {"noisy": (hh, hw, 4), "depth": (h, w), "depth_half": (hh, hw), "motion": (h, w, 2), "reference": (h, w, 4)}
-        conv = [f["rel_l1_half_vs_full_rgb"] for f in frames]
+        conv = [f.get("rel_l1_snapshot_vs_full_rgb", f.get("rel_l1_half_vs_full_rgb", 0.0)) for f in frames]
         mot = []
         for f in frames:
             for name, shape in expected.items():
@@ -56,7 +56,7 @@ def main() -> None:
         print(f"{seq.name}: {len(frames)} frames, camera={params['camera']['path']}, "
               f"ref rgb mean={ref[..., :3].mean():.4f} T mean={ref[..., 3].mean():.3f}, "
               f"noisy rgb mean={noisy[..., :3].mean():.4f}, mean |motion|={np.mean(mot):.2f} px/frame, "
-              f"rel L1 spp/2 vs spp: {np.mean(conv):.5f}")
+              f"rel L1 snapshot vs spp: {np.mean(conv):.5f}")
     print(f"{len(seqs)} sequences checked, {problems} problems")
 
     if args.out:

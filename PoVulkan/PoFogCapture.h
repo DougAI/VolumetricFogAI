@@ -93,7 +93,8 @@ struct SPoFogCaptureState
 	std::string mDirectory;
 	uint32_t mSequences = 4;
 	uint32_t mLength = 16;
-	uint32_t mSpp = 1024;
+	uint32_t mSpp = 128;
+	uint32_t mSnapshotSpp = 64;      // convergence snapshot (PO_CAPTURE_SNAPSHOT_SPP, default spp/2)
 	uint32_t mSppPerIteration = 32;
 	uint32_t mBaseSeed = 1;
 	uint32_t mSequence = 0;

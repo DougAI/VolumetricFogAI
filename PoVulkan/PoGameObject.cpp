@@ -103,7 +103,11 @@ void NPoGameObjectBehavior::update_uniform_buffers(SPoGameObjectResources &resou
 	//transform.mPosition.y = y;
 
 	SPoVulkanUniformState ubo{};
-	ubo.model = transform.ToMatrix() * glm::rotate(glm::mat4(1.0f), time * glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+	ubo.model = transform.ToMatrix();
+	if (state.mAnimate)
+	{
+		ubo.model = ubo.model * glm::rotate(glm::mat4(1.0f), time * glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+	}
 	//ubo.model = glm::rotate(glm::mat4(1.0f), time * glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
 
 	ubo.view = view;

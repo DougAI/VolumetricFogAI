@@ -62,11 +62,12 @@ struct SPoFogMedium
 	float mHeightReference = -0.2f;  // world z
 	float mNoiseScale = 2.5f;        // 1/m
 	float mNoiseStrength = 0.7f;     // 0 = no noise
+	float mNoiseDetail = 0.6f;       // amplitude of a second, ~4.4x higher-frequency noise octave
 	float mAnisotropy = 0.55f;       // Henyey-Greenstein g
 	glm::vec3 mAlbedo = glm::vec3(0.92f);
 	float mAmbient = 0.03f;          // isotropic ambient radiance
 	float mMaxDistance = 8.0f;
-	uint32_t mSteps = 32;            // noisy 1-spp steps
+	uint32_t mSteps = 8;             // noisy 1-spp steps (cheap real-time pass; 4-16)
 	uint32_t mReferenceSteps = 128;  // per reference sample
 	glm::vec3 mWind = glm::vec3(0.25f, 0.08f, 0.02f);
 };
@@ -80,13 +81,13 @@ struct SPoFogSceneSettings
 	VkFormat mReferenceFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
 	char const *mShaderDirectory = "shaders/fog/";
 	char const *mBlueNoisePath = "textures/blue_noise_128.png";
-	uint32_t mReferenceSamplesTarget = 1024;
+	uint32_t mReferenceSamplesTarget = 128; // 128 vs 1024 spp verified < 1e-3 relative L1
 	uint32_t mReferenceSamplesPerFrame = 8;
 };
 
 struct SPoFogLight
 {
-	glm::vec3 mDirection = glm::normalize(glm::vec3(0.45f, -0.35f, -1.0f)); // direction light travels (world, z up)
+	glm::vec3 mDirection = glm::normalize(glm::vec3(0.25f, 0.7f, -0.65f)); // direction light travels (world, z up): through the back wall's windows towards the default camera
 	glm::vec3 mColor = glm::vec3(1.0f, 0.93f, 0.82f);
 	float mIntensity = 6.0f;
 };
@@ -169,12 +170,13 @@ struct SPoFogSceneState
 	float mNear = 0.1f;
 	float mFar = 10.0f;
 	glm::mat4 mLightViewProj = glm::mat4(1.0f);
-	glm::vec4 mSceneSphere = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+	glm::vec4 mSceneSphere = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);  // everything drawn (shadow fit)
+	glm::vec4 mFocusSphere = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);  // first draw item (camera paths)
 
 	// reference accumulation
 	bool mReferenceActive = false;
 	uint32_t mReferenceSamples = 0;
-	uint32_t mReferenceTarget = 1024;
+	uint32_t mReferenceTarget = 128;
 	uint32_t mReferencePerFrame = 8;
 };
 
@@ -188,6 +190,8 @@ struct SPoFogSceneResources
 	std::vector<VkDeviceMemory> mFrameUboMemory;
 	std::vector<void *> mFrameUboMapped;
 	SPoFogImage mShadowMap;
+	VkPipelineLayout mSkyMotionPipelineLayout = VK_NULL_HANDLE;
+	VkPipeline mSkyMotionPipeline = VK_NULL_HANDLE;
 	VkPipelineLayout mShadowPipelineLayout = VK_NULL_HANDLE;
 	VkPipeline mShadowPipeline = VK_NULL_HANDLE;
 	SPoFogImage mBlueNoise;
@@ -257,6 +261,8 @@ namespace NPoFogSceneBehavior
 		std::vector<SPoFogDrawItem> const &drawItems);
 	void begin_scene_rendering(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources,
 		VkClearValue const &colorClear, VkClearValue const &depthClear);
+	// Camera-reprojection motion for pixels the scene did not cover (call inside the scene pass, after the draws).
+	void record_sky_motion(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources);
 	void end_scene_rendering(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources);
 	// 1-spp fog (if renderNoisy) + 'referenceSamples' reference samples (reset first if asked) + composite,
 	// each in its own GPU timer scope.

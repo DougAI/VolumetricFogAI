@@ -26,6 +26,7 @@ struct SPoGameObjectState
 	// this is used to help identify which group it renders with
 	std::string mModel;
 	std::string mShader;
+	bool mAnimate = true; // spin about z with the sim clock (static scenery sets this to false)
 	SPoTextureHandle mTexture;
 	SPoVulkanPipelineState mPipeline;
 };

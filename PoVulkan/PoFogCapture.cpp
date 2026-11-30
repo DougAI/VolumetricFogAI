@@ -192,13 +192,15 @@ namespace NPoFogCapturePrivate
 		m.mHeightReference = range(-0.5f, 0.3f);
 		m.mNoiseScale = range(1.5f, 4.0f);
 		m.mNoiseStrength = range(0.3f, 0.9f);
+		m.mNoiseDetail = range(0.2f, 0.9f);
 		m.mAnisotropy = range(0.2f, 0.8f);
 		m.mAlbedo = glm::vec3(range(0.8f, 0.98f));
 		m.mAmbient = range(0.01f, 0.08f);
 		m.mWind = glm::vec3(range(-0.5f, 0.5f), range(-0.5f, 0.5f), range(-0.1f, 0.1f));
 
 		SPoFogLight &l = inOutState.mLight;
-		float const azimuth = range(0.0f, 6.2831853f);
+		// light mostly travels towards +y so the back wall / pillars cast shafts across the scene
+		float const azimuth = 1.5707963f + range(-1.1f, 1.1f);
 		float const elevation = range(0.35f, 1.2f); // radians below the horizon
 		l.mDirection = glm::normalize(glm::vec3(std::cos(azimuth) * std::cos(elevation), std::sin(azimuth) * std::cos(elevation), -std::sin(elevation)));
 		l.mColor = glm::vec3(1.0f, range(0.85f, 1.0f), range(0.7f, 0.95f));
@@ -231,7 +233,7 @@ namespace NPoFogCapturePrivate
 			<< ", \"time_offset\": " << c.mTimeOffset << ", \"fov_deg\": " << c.mFovDegrees << "},\n";
 		json << "  \"medium\": {\"base_density\": " << m.mBaseDensity << ", \"height_density\": " << m.mHeightDensity
 			<< ", \"height_falloff\": " << m.mHeightFalloff << ", \"height_reference\": " << m.mHeightReference
-			<< ", \"noise_scale\": " << m.mNoiseScale << ", \"noise_strength\": " << m.mNoiseStrength
+			<< ", \"noise_scale\": " << m.mNoiseScale << ", \"noise_strength\": " << m.mNoiseStrength << ", \"noise_detail\": " << m.mNoiseDetail
 			<< ", \"anisotropy\": " << m.mAnisotropy << ", \"albedo\": " << vec3_json(m.mAlbedo)
 			<< ", \"ambient\": " << m.mAmbient << ", \"max_distance\": " << m.mMaxDistance << ", \"wind\": " << vec3_json(m.mWind) << "},\n";
 		json << "  \"light\": {\"direction\": " << vec3_json(state.mLight.mDirection) << ", \"color\": " << vec3_json(state.mLight.mColor)
@@ -266,7 +268,8 @@ SPoFogCaptureState NPoFogCaptureBehavior::init(SPoFogCaptureResources &outResour
 	}
 	state.mSequences = std::max(1u, env_uint("PO_CAPTURE_SEQS", 4));
 	state.mLength = std::max(1u, env_uint("PO_CAPTURE_LEN", 16));
-	state.mSpp = std::max(2u, env_uint("PO_CAPTURE_SPP", 1024));
+	state.mSpp = std::max(2u, env_uint("PO_CAPTURE_SPP", 128));
+	state.mSnapshotSpp = std::clamp(env_uint("PO_CAPTURE_SNAPSHOT_SPP", state.mSpp / 2), 1u, state.mSpp - 1);
 	state.mSppPerIteration = std::max(1u, env_uint("PO_CAPTURE_SPP_PER_FRAME", 32));
 	state.mBaseSeed = env_uint("PO_CAPTURE_SEED", 1);
 
@@ -340,10 +343,15 @@ SPoCameraPathParams NPoFogCaptureBehavior::random_camera(uint32_t seed, EPoCamer
 	p.mPhase = range(0.0f, 6.2831853f);
 	p.mTimeOffset = range(0.0f, 20.0f);
 	p.mFovDegrees = range(65.0f, 85.0f);
+	// dolly / strafe / pan stay on the open +y side of the test scene (pillars and wall are at -y)
+	if (path != EPoCameraPath::Orbit)
+	{
+		p.mPhase = range(0.25f, 0.75f) * 3.14159265f;
+	}
 	switch (path)
 	{
 	case EPoCameraPath::Orbit:
-		p.mRadius = r * range(1.4f, 2.2f);
+		p.mRadius = r * range(1.3f, 1.75f); // stays inside the pillar row (y = -2.24) for any angle
 		p.mHeight = r * range(0.05f, 0.8f);
 		p.mSpeed = range(0.4f, 1.2f) * (u(rng) < 0.5f ? -1.0f : 1.0f);
 		break;
@@ -433,7 +441,7 @@ SPoFogFramePlan NPoFogCaptureBehavior::plan_frame(SPoFogCaptureState &inOutState
 	}
 	if (inOutState.mCameraSphere.w <= 0.0f)
 	{
-		inOutState.mCameraSphere = inOutFogState.mSceneSphere;
+		inOutState.mCameraSphere = inOutFogState.mFocusSphere;
 		std::printf("[Capture] camera sphere centre (%.3f, %.3f, %.3f) radius %.3f\n", inOutState.mCameraSphere.x, inOutState.mCameraSphere.y,
 			inOutState.mCameraSphere.z, inOutState.mCameraSphere.w);
 	}
@@ -508,7 +516,7 @@ SPoFogFramePlan NPoFogCaptureBehavior::plan_frame(SPoFogCaptureState &inOutState
 
 	uint32_t const before = plan.mResetReference ? 0u : inOutFogState.mReferenceSamples;
 	uint32_t const after = before + plan.mReferenceSamples;
-	uint32_t const halfSpp = inOutState.mSpp / 2;
+	uint32_t const halfSpp = inOutState.mSnapshotSpp;
 	// the snapshot must land exactly on spp/2: split the iteration there
 	if (before < halfSpp && after >= halfSpp)
 	{
@@ -668,7 +676,7 @@ bool NPoFogCaptureBehavior::after_submit(SPoFogCaptureState &inOutState, SPoFogC
 	float const *pRef = reinterpret_cast<float const *>(pBase + layout.mReference);
 	float const *pSnap = reinterpret_cast<float const *>(pBase + layout.mSnapshot);
 	float const invFull = 1.0f / static_cast<float>(inOutState.mSpp);
-	float const invHalf = 1.0f / static_cast<float>(inOutState.mSpp / 2);
+	float const invHalf = 1.0f / static_cast<float>(inOutState.mSnapshotSpp);
 	std::vector<uint16_t> reference(static_cast<size_t>(w) * h * 4);
 	double diffRgb = 0.0, sumRgb = 0.0, diffT = 0.0, sumT = 0.0;
 	for (size_t i = 0; i < static_cast<size_t>(w) * h; ++i)
@@ -692,7 +700,7 @@ bool NPoFogCaptureBehavior::after_submit(SPoFogCaptureState &inOutState, SPoFogC
 	std::ostringstream entry;
 	entry.precision(9);
 	entry << (inOutState.mFrameLog.empty() ? "" : ",\n") << "    {\"frame\": " << inOutState.mFrame << ", \"time\": " << plan.mSimTime
-		<< ", \"sim_frame\": " << plan.mSimFrame << ", \"rel_l1_half_vs_full_rgb\": " << relRgb << ", \"rel_l1_half_vs_full_T\": " << relT
+		<< ", \"sim_frame\": " << plan.mSimFrame << ", \"rel_l1_snapshot_vs_full_rgb\": " << relRgb << ", \"rel_l1_snapshot_vs_full_T\": " << relT
 		<< ", \"view\": " << mat_json(fogState.mView) << ", \"proj\": " << mat_json(fogState.mProj)
 		<< ", \"prev_view_proj\": " << mat_json(fogState.mPrevViewProj) << "}";
 	inOutState.mFrameLog += entry.str();
@@ -701,7 +709,7 @@ bool NPoFogCaptureBehavior::after_submit(SPoFogCaptureState &inOutState, SPoFogC
 	++inOutState.mFramesWritten;
 	double const elapsed = now_seconds() - inOutState.mStartSeconds;
 	std::printf("[Capture] seq %u frame %d: %.2f MB, rel L1(%u vs %u spp) rgb %.4f T %.5f, elapsed %.1fs\n", inOutState.mSequence, inOutState.mFrame,
-		bytes / 1048576.0, inOutState.mSpp / 2, inOutState.mSpp, relRgb, relT, elapsed);
+		bytes / 1048576.0, inOutState.mSnapshotSpp, inOutState.mSpp, relRgb, relT, elapsed);
 	std::fflush(stdout);
 
 	// advance
@@ -722,7 +730,7 @@ bool NPoFogCaptureBehavior::after_submit(SPoFogCaptureState &inOutState, SPoFogC
 			meanT /= std::max<size_t>(1, inOutState.mConvergenceT.size());
 			std::printf("[Capture] DONE: %u frames, %.2f MB (%.2f MB/frame), %.1fs (%.2fs/frame), mean rel L1 %u vs %u spp: rgb %.4f T %.5f\n",
 				inOutState.mFramesWritten, inOutState.mBytesWritten / 1048576.0, inOutState.mBytesWritten / 1048576.0 / std::max(1u, inOutState.mFramesWritten),
-				elapsed, elapsed / std::max(1u, inOutState.mFramesWritten), inOutState.mSpp / 2, inOutState.mSpp, meanRgb, meanT);
+				elapsed, elapsed / std::max(1u, inOutState.mFramesWritten), inOutState.mSnapshotSpp, inOutState.mSpp, meanRgb, meanT);
 			std::fflush(stdout);
 			inOutState.mCaptureActive = false;
 			inOutState.mCaptureDone = true;
