@@ -66,6 +66,13 @@ namespace NPoAppPrivate
 
 	void tickgui(SPoAppResources &resources, SPoAppState &state, SPoAppSettings const &settings)
 	{
+		for (SPoVulkanWindowState const &windowState : state.mDevice.mWindowStateVector)
+		{
+			if (windowState.mFogCapture.mCaptureActive)
+			{
+				return; // headless capture: no ImGui frames (nothing is presented)
+			}
+		}
 		std::mutex &imGuiGuard = NPoGuiBehavior::get_global_gui_context_lock();
 		while (imGuiGuard.try_lock() == false);
 		for (int windowIndex = 0; windowIndex < state.mDevice.mWindowStateVector.size(); ++windowIndex)

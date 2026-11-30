@@ -113,6 +113,9 @@ struct SPoFogCaptureState
 	std::vector<double> mConvergence;    // per frame: rel. L1 difference spp/2 vs spp (rgb)
 	std::vector<double> mConvergenceT;   // same for transmittance
 	bool mPendingReadback = false;
+	bool mFinishPending = false;      // every sequence was already on disk (resume)
+	uint32_t mSkipped = 0;
+	uint32_t mCapturedSequences = 0;
 	bool mPendingSnapshot = false;
 };
 

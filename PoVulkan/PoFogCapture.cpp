@@ -3,6 +3,10 @@
 
 #include "imgui.h"
 
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -310,6 +314,8 @@ SPoFogCaptureState NPoFogCaptureBehavior::init(SPoFogCaptureResources &outResour
 
 	state.mCaptureActive = true;
 	state.mSequence = 0;
+	// keep the machine and display awake for long captures (reset when the capture ends)
+	SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
 	state.mFrame = -1;
 	state.mStartSeconds = now_seconds();
 	return state;
@@ -317,6 +323,10 @@ SPoFogCaptureState NPoFogCaptureBehavior::init(SPoFogCaptureResources &outResour
 
 void NPoFogCaptureBehavior::cleanup(SPoFogCaptureResources &inOutResources, SPoFogCaptureState &inOutState, VkDevice device)
 {
+	if (inOutState.mCaptureActive || inOutState.mCaptureDone)
+	{
+		SetThreadExecutionState(ES_CONTINUOUS);
+	}
 	if (inOutResources.mReadback != VK_NULL_HANDLE)
 	{
 		vkUnmapMemory(device, inOutResources.mReadbackMemory);
@@ -469,6 +479,21 @@ SPoFogFramePlan NPoFogCaptureBehavior::plan_frame(SPoFogCaptureState &inOutState
 	// ---- capture
 	if (inOutState.mFrame == -1 && !inOutState.mAccumulating)
 	{
+		// resumable: sequences whose params.json exists were completed by an earlier run
+		while (inOutState.mSequence < inOutState.mSequences && std::filesystem::exists(std::filesystem::path(sequence_dir(inOutState)) / "params.json"))
+		{
+			std::printf("[Capture] sequence %u already complete, skipping\n", inOutState.mSequence);
+			++inOutState.mSequence;
+			++inOutState.mSkipped;
+		}
+		std::fflush(stdout);
+		if (inOutState.mSequence >= inOutState.mSequences)
+		{
+			inOutState.mFinishPending = true;
+			plan.mRenderScene = false;
+			plan.mAdvance = false;
+			return plan;
+		}
 		// new sequence: randomise and apply parameters
 		randomize_sequence(inOutState, inOutFogState.mSceneSphere);
 		inOutState.mFrameLog.clear();
@@ -616,6 +641,16 @@ bool NPoFogCaptureBehavior::after_submit(SPoFogCaptureState &inOutState, SPoFogC
 	{
 		return false;
 	}
+	if (inOutState.mFinishPending)
+	{
+		std::printf("[Capture] DONE: all %u sequences complete (%u skipped as already captured, %u frames written this run)\n",
+			inOutState.mSequences, inOutState.mSkipped, inOutState.mFramesWritten);
+		std::fflush(stdout);
+		inOutState.mCaptureActive = false;
+		inOutState.mCaptureDone = true;
+		SetThreadExecutionState(ES_CONTINUOUS);
+		return true;
+	}
 	if (plan.mSnapshot && inOutState.mPendingSnapshot)
 	{
 		// nothing to do on the CPU yet: the snapshot stays in the readback buffer until the final copy
@@ -718,7 +753,12 @@ bool NPoFogCaptureBehavior::after_submit(SPoFogCaptureState &inOutState, SPoFogC
 	if (inOutState.mFrame >= static_cast<int32_t>(inOutState.mLength))
 	{
 		write_sequence_json(inOutState, fogState);
-		std::printf("[Capture] sequence %u done in %.1fs\n", inOutState.mSequence, now_seconds() - inOutState.mSequenceStartSeconds);
+		++inOutState.mCapturedSequences;
+		double const perSequence = elapsed / inOutState.mCapturedSequences;
+		uint32_t const remaining = inOutState.mSequences - inOutState.mSequence - 1;
+		std::printf("[Capture] sequence %u/%u done in %.1fs | %u frames, %.2f GB written this run | ETA %.1f min\n", inOutState.mSequence + 1, inOutState.mSequences,
+			now_seconds() - inOutState.mSequenceStartSeconds, inOutState.mFramesWritten, inOutState.mBytesWritten / 1073741824.0, remaining * perSequence / 60.0);
+		std::fflush(stdout);
 		inOutState.mFrame = -1;
 		++inOutState.mSequence;
 		if (inOutState.mSequence >= inOutState.mSequences)
@@ -734,6 +774,7 @@ bool NPoFogCaptureBehavior::after_submit(SPoFogCaptureState &inOutState, SPoFogC
 			std::fflush(stdout);
 			inOutState.mCaptureActive = false;
 			inOutState.mCaptureDone = true;
+			SetThreadExecutionState(ES_CONTINUOUS);
 			return true;
 		}
 	}

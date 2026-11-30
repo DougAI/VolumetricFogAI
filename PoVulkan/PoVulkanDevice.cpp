@@ -677,7 +677,8 @@ namespace NPoVulkanDevicePrivate
 		SPoGpuTimerState &gpuTimerState, SPoGpuTimerResources const &gpuTimerResources,
 		SPoFogSceneState &fogState, SPoFogSceneResources const &fogResources, SPoFogSceneSettings const &fogSettings,
 		std::vector<SPoFogDrawItem> const &fogDrawItems,
-		SPoFogFramePlan const &plan, SPoFogCaptureState &captureState, SPoFogCaptureResources const &captureResources)
+		SPoFogFramePlan const &plan, SPoFogCaptureState &captureState, SPoFogCaptureResources const &captureResources,
+		bool const headless)
 	{
 		NPoVulkanDeviceBehavior::begin_command_buffer(commandBuffer, /*flags*/0);
 		NPoGpuTimerBehavior::begin_frame(gpuTimerState, gpuTimerResources, commandBuffer, static_cast<uint32_t>(currentFrame));
@@ -706,6 +707,15 @@ namespace NPoVulkanDevicePrivate
 		NPoFogSceneBehavior::record_fog(commandBuffer, fogState, fogResources, frameIndex, gpuTimerState, gpuTimerResources,
 			plan.mRenderScene, plan.mReferenceSamples, plan.mResetReference);
 		NPoFogCaptureBehavior::record_readback(commandBuffer, plan, captureState, captureResources, fogState, fogResources);
+
+		if (headless)
+		{
+			if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS)
+			{
+				throw std::runtime_error("failed to record command buffer!");
+			}
+			return;
+		}
 
 		// 4) present the final image (or a debug view) into the swapchain's MSAA target; ImGui draws on top
 		NPoVulkanDeviceBehavior::transition_image_layout_command(commandBuffer, swapChainResolveImage, colorFormat, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 1);
@@ -1632,8 +1642,15 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 		// this slot's previous submission is complete: read back its timestamps before they get reset
 		NPoGpuTimerBehavior::collect(windowState.mGpuTimer, windowResources.mGpuTimer, device, static_cast<uint32_t>(currentFrame), windowSettings.mGpuTimer);
 
-		uint32_t imageIndex;
-		VkResult result = vkAcquireNextImageKHR(device, windowResources.mSwapchain.mSwapchain, UINT64_MAX, windowResources.mImageAvailableSemaphores[currentFrame], VK_NULL_HANDLE, &imageIndex);
+		// Headless capture: no swapchain acquire/present (and no ImGui) while capturing, so the capture
+		// cannot block on presentation (display idle / occluded window).
+		bool const headless = windowState.mFogCapture.mCaptureActive;
+		uint32_t imageIndex = 0;
+		VkResult result = VK_SUCCESS;
+		if (!headless)
+		{
+			result = vkAcquireNextImageKHR(device, windowResources.mSwapchain.mSwapchain, UINT64_MAX, windowResources.mImageAvailableSemaphores[currentFrame], VK_NULL_HANDLE, &imageIndex);
+		}
 
 		if (result == VK_ERROR_OUT_OF_DATE_KHR)
 		{
@@ -1699,10 +1716,27 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 			windowResources.mGameObjects, windowState.mGameObjects,
 			windowState.mGpuTimer, windowResources.mGpuTimer,
 			fogState, windowResources.mFogScene, windowSettings.mFogScene, fogDrawItems,
-			plan, windowState.mFogCapture, windowResources.mFogCapture);
+			plan, windowState.mFogCapture, windowResources.mFogCapture, headless);
 		if (plan.mAdvance)
 		{
 			NPoFogSceneBehavior::end_frame(fogState);
+		}
+
+		if (headless)
+		{
+			VkSubmitInfo headlessSubmit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
+			headlessSubmit.commandBufferCount = 1;
+			headlessSubmit.pCommandBuffers = &windowResources.mCommandBuffers[currentFrame];
+			if (vkQueueSubmit(inOutState.mGraphicsQueue, 1, &headlessSubmit, windowResources.mInFlightFences[currentFrame]) != VK_SUCCESS)
+			{
+				throw std::runtime_error("failed to submit headless capture command buffer!");
+			}
+			if (NPoFogCaptureBehavior::after_submit(windowState.mFogCapture, windowResources.mFogCapture, device, plan, fogState))
+			{
+				glfwSetWindowShouldClose(windowState.mpWindow, GLFW_TRUE);
+			}
+			windowState.mCurrentFrame = (windowState.mCurrentFrame + 1) % imageCount;
+			continue;
 		}
 
 		NPoGuiBehavior::draw(windowResources.mGui, windowResources.mSwapchain.mImages[imageIndex], windowResources.mSwapchain.mColorImage, windowResources.mSwapchain.mDepthImage,
