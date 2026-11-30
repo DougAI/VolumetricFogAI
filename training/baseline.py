@@ -17,7 +17,7 @@ import json
 import torch
 import torch.nn.functional as F
 
-from dataset import full_frames, half_res_motion, load_capture, reproject
+from dataset import full_frames, half_res_motion, load_capture, reproject, sequence_dirs
 from metrics import evaluate_sequence
 from model import bilateral_upsample
 
@@ -50,15 +50,19 @@ def main():
     parser.add_argument("--data", default="data/pilot2")
     parser.add_argument("--alpha", type=float, default=0.1)
     parser.add_argument("--sequences", nargs="*", default=None)
+    parser.add_argument("--split", default=None, help="split.json from train.py: evaluate its 'val' sequences")
+    parser.add_argument("--out", default=None, help="write the full report as json")
     args = parser.parse_args()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    sequences = load_capture(args.data)
-    if args.sequences:
-        sequences = [s for s in sequences if s.name in args.sequences]
+    names = args.sequences
+    if args.split:
+        with open(args.split) as f:
+            names = json.load(f)["val"]
     report = {}
     for method in ("bilinear", "bilateral", "temporal"):
         per_seq = {}
-        for seq in sequences:
+        # one sequence in memory at a time (a full capture does not fit in RAM)
+        for seq in (load_capture(args.data, [n])[0] for n in (names or [p.name for p in sequence_dirs(args.data)])):
             outputs = run_baseline(seq, method, args.alpha, device)
             refs = [seq.reference[t][None].to(device, torch.float32) for t in range(len(outputs))]
             per_seq[seq.name] = evaluate_sequence(outputs, refs)
@@ -67,7 +71,9 @@ def main():
         report[method] = {"mean": mean, "sequences": per_seq}
         flip_text = f"{mean['flip']:.4f}" if mean["flip"] is not None else "n/a"
         print(f"{method:10s} PSNR {mean['psnr']:.2f} dB  SSIM {mean['ssim']:.4f}  FLIP {flip_text}  temporal {mean['temporal']:.5f}")
-    print(json.dumps(report, indent=1)[:0])
+    if args.out:
+        with open(args.out, "w") as f:
+            json.dump(report, f, indent=1)
 
 
 if __name__ == "__main__":

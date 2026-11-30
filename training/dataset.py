@@ -135,9 +135,61 @@ def load_sequence(seq_dir: Path) -> Sequence:
     return Sequence(seq_dir.name, intensity, noisy, depth, depth_half, motion, reference)
 
 
-def load_capture(root: str | Path) -> list[Sequence]:
+def sequence_dirs(root: str | Path, names: list[str] | None = None) -> list[Path]:
     root = Path(root)
-    return [load_sequence(p) for p in sorted(root.iterdir()) if p.is_dir() and (p / "params.json").exists()]
+    dirs = [p for p in sorted(root.iterdir()) if p.is_dir() and (p / "params.json").exists()]
+    return [p for p in dirs if p.name in names] if names else dirs
+
+
+def load_capture(root: str | Path, names: list[str] | None = None) -> list[Sequence]:
+    """Loads whole sequences into memory (fp16). `names` filters before loading."""
+    return [load_sequence(p) for p in sequence_dirs(root, names)]
+
+
+class LazySequence:
+    """A sequence left on disk: crops are read through numpy memory maps, so captures larger than RAM
+    can be trained on (the full 200 x 16 720p capture is ~46 GB as fp16). Same normalisation as
+    load_sequence."""
+
+    def __init__(self, seq_dir: Path):
+        params = json.loads((seq_dir / "params.json").read_text())
+        self.dir = seq_dir
+        self.name = seq_dir.name
+        self.intensity = float(params["light"]["intensity"])
+        self.frames = [f["frame"] for f in params["frames"]]
+        half_w, half_h = params["half_resolution"]
+        self.half_size = (half_h, half_w)
+        self.to_px = np.array([half_w, half_h], dtype=np.float32)
+
+    def __len__(self) -> int:
+        return len(self.frames)
+
+    def _read(self, frame: int, name: str, ys: slice, xs: slice) -> np.ndarray:
+        a = np.load(self.dir / f"f{frame:04d}_{name}.npy", mmap_mode="r")
+        return np.array(a[ys, xs], dtype=np.float32)
+
+    def crop(self, t0: int, window: int, y: int, x: int, ch: int) -> dict[str, torch.Tensor]:
+        """Half-res crop (y, x, ch) of frames t0..t0+window, each [window, C, h, w] float32."""
+        hs, ws = slice(y, y + ch), slice(x, x + ch)
+        fs, fx = slice(2 * y, 2 * (y + ch)), slice(2 * x, 2 * (x + ch))
+        scale = RADIANCE_EXPOSURE / self.intensity
+        out = {k: [] for k in ("noisy", "depth", "depth_half", "motion", "reference")}
+        for f in self.frames[t0:t0 + window]:
+            noisy = self._read(f, "noisy", hs, ws)
+            noisy[..., :3] *= scale
+            reference = self._read(f, "reference", fs, fx)
+            reference[..., :3] *= scale
+            out["noisy"].append(noisy.transpose(2, 0, 1))
+            out["reference"].append(reference.transpose(2, 0, 1))
+            out["depth"].append(self._read(f, "depth", fs, fx)[None])
+            out["depth_half"].append(self._read(f, "depth_half", hs, ws)[None])
+            out["motion"].append((self._read(f, "motion", fs, fx) * self.to_px).transpose(2, 0, 1))
+        # match the eager path, which stores everything as fp16
+        return {k: torch.from_numpy(np.stack(v)).half() for k, v in out.items()}
+
+
+def lazy_capture(root: str | Path, names: list[str] | None = None) -> list[LazySequence]:
+    return [LazySequence(p) for p in sequence_dirs(root, names)]
 
 
 class SequenceCrops:
@@ -154,12 +206,17 @@ class SequenceCrops:
         out = {k: [] for k in ("noisy", "depth", "depth_half", "motion", "reference")}
         for _ in range(batch):
             s = self.sequences[self.rng.integers(len(self.sequences))]
-            t_count = s.noisy.shape[0]
-            t0 = self.rng.integers(0, t_count - self.window + 1)
-            h, w = s.noisy.shape[-2:]
+            lazy = isinstance(s, LazySequence)
+            t_count = len(s) if lazy else s.noisy.shape[0]
+            t0 = int(self.rng.integers(0, t_count - self.window + 1))
+            h, w = s.half_size if lazy else s.noisy.shape[-2:]
             ch = self.crop_half
             y = int(self.rng.integers(0, (h - ch) // 4 + 1)) * 4
             x = int(self.rng.integers(0, (w - ch) // 4 + 1)) * 4
+            if lazy:
+                for k, v in s.crop(t0, self.window, y, x, ch).items():
+                    out[k].append(v)
+                continue
             sl = slice(t0, t0 + self.window)
             out["noisy"].append(s.noisy[sl, :, y:y + ch, x:x + ch])
             out["depth_half"].append(s.depth_half[sl, :, y:y + ch, x:x + ch])

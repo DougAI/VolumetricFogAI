@@ -206,7 +206,7 @@ def verify(net: M.FogUNet, blob: np.ndarray, manifest: dict, data_root: str | No
     captured sequence, with a second frame so the history/mask channels are populated)."""
     torch.manual_seed(0)
     if data_root:
-        seq = D.load_capture(data_root)[0]
+        seq = D.load_sequence(D.sequence_dirs(data_root)[0])  # first sequence only (a full capture does not fit in RAM)
         frames = D.full_frames(seq, "cpu")
         state = M.RecurrentState()
         x = None
