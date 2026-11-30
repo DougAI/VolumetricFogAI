@@ -1,0 +1,89 @@
+table,build,resolution,path,scope,ms
+passes,before,1920x1080,coopmat,1-spp ray march,0.0761
+passes,before,1920x1080,coopmat,reproject (Pass 2),0.0327
+passes,before,1920x1080,coopmat,U-Net + KPCN,0.498
+passes,before,1920x1080,coopmat,composite (bilateral 2x + blend),0.0583
+passes,before,1920x1080,coopmat,fog total,0.6652
+passes,before,1920x1080,scalar,1-spp ray march,0.0751
+passes,before,1920x1080,scalar,reproject (Pass 2),0.0328
+passes,before,1920x1080,scalar,U-Net + KPCN,0.5388
+passes,before,1920x1080,scalar,composite (bilateral 2x + blend),0.0551
+passes,before,1920x1080,scalar,fog total,0.7016
+passes,before,1280x720,coopmat,1-spp ray march,0.0411
+passes,before,1280x720,coopmat,reproject (Pass 2),0.0135
+passes,before,1280x720,coopmat,U-Net + KPCN,0.234
+passes,before,1280x720,coopmat,composite (bilateral 2x + blend),0.0192
+passes,before,1280x720,coopmat,fog total,0.3079
+passes,before,1280x720,scalar,1-spp ray march,0.0421
+passes,before,1280x720,scalar,reproject (Pass 2),0.0134
+passes,before,1280x720,scalar,U-Net + KPCN,0.2495
+passes,before,1280x720,scalar,composite (bilateral 2x + blend),0.0198
+passes,before,1280x720,scalar,fog total,0.3249
+passes,after,1920x1080,coopmat,1-spp ray march,0.0748
+passes,after,1920x1080,coopmat,reproject (Pass 2),0.0326
+passes,after,1920x1080,coopmat,U-Net + KPCN,0.2728
+passes,after,1920x1080,coopmat,composite (bilateral 2x + blend),0.0566
+passes,after,1920x1080,coopmat,fog total,0.4368
+passes,after,1920x1080,scalar,1-spp ray march,0.0749
+passes,after,1920x1080,scalar,reproject (Pass 2),0.0333
+passes,after,1920x1080,scalar,U-Net + KPCN,0.4472
+passes,after,1920x1080,scalar,composite (bilateral 2x + blend),0.0569
+passes,after,1920x1080,scalar,fog total,0.6123
+passes,after,1280x720,coopmat,1-spp ray march,0.0419
+passes,after,1280x720,coopmat,reproject (Pass 2),0.0142
+passes,after,1280x720,coopmat,U-Net + KPCN,0.1239
+passes,after,1280x720,coopmat,composite (bilateral 2x + blend),0.0173
+passes,after,1280x720,coopmat,fog total,0.1973
+passes,after,1280x720,scalar,1-spp ray march,0.0419
+passes,after,1280x720,scalar,reproject (Pass 2),0.0134
+passes,after,1280x720,scalar,U-Net + KPCN,0.2177
+passes,after,1280x720,scalar,composite (bilateral 2x + blend),0.0171
+passes,after,1280x720,scalar,fog total,0.2902
+layers,before,1920x1080,coopmat,e1,0.0565
+layers,before,1920x1080,coopmat,e2,0.0407
+layers,before,1920x1080,coopmat,e3,0.0466
+layers,before,1920x1080,coopmat,d3,0.0616
+layers,before,1920x1080,coopmat,d2,0.1284
+layers,before,1920x1080,coopmat,d1+head+kpcn,0.19249999999999998
+layers,before,1920x1080,scalar,e1,0.0583
+layers,before,1920x1080,scalar,e2,0.0458
+layers,before,1920x1080,scalar,e3,0.048
+layers,before,1920x1080,scalar,d3,0.0666
+layers,before,1920x1080,scalar,d2,0.1264
+layers,before,1920x1080,scalar,d1+head+kpcn,0.2061
+layers,before,1280x720,coopmat,e1,0.0268
+layers,before,1280x720,coopmat,e2,0.0191
+layers,before,1280x720,coopmat,e3,0.0231
+layers,before,1280x720,coopmat,d3,0.0335
+layers,before,1280x720,coopmat,d2,0.0644
+layers,before,1280x720,coopmat,d1+head+kpcn,0.07400000000000001
+layers,before,1280x720,scalar,e1,0.0276
+layers,before,1280x720,scalar,e2,0.0215
+layers,before,1280x720,scalar,e3,0.0234
+layers,before,1280x720,scalar,d3,0.0345
+layers,before,1280x720,scalar,d2,0.0619
+layers,before,1280x720,scalar,d1+head+kpcn,0.0807
+layers,after,1920x1080,coopmat,e1,0.0336
+layers,after,1920x1080,coopmat,e2,0.0183
+layers,after,1920x1080,coopmat,e3,0.0191
+layers,after,1920x1080,coopmat,d3,0.0339
+layers,after,1920x1080,coopmat,d2,0.0694
+layers,after,1920x1080,coopmat,d1+head+kpcn,0.0998
+layers,after,1920x1080,scalar,e1,0.0487
+layers,after,1920x1080,scalar,e2,0.0263
+layers,after,1920x1080,scalar,e3,0.0338
+layers,after,1920x1080,scalar,d3,0.0567
+layers,after,1920x1080,scalar,d2,0.128
+layers,after,1920x1080,scalar,d1+head+kpcn,0.1556
+layers,after,1280x720,coopmat,e1,0.0146
+layers,after,1280x720,coopmat,e2,0.0096
+layers,after,1280x720,coopmat,e3,0.0101
+layers,after,1280x720,coopmat,d3,0.0178
+layers,after,1280x720,coopmat,d2,0.0353
+layers,after,1280x720,coopmat,d1+head+kpcn,0.0375
+layers,after,1280x720,scalar,e1,0.0235
+layers,after,1280x720,scalar,e2,0.015
+layers,after,1280x720,scalar,e3,0.0187
+layers,after,1280x720,scalar,d3,0.0307
+layers,after,1280x720,scalar,d2,0.0634
+layers,after,1280x720,scalar,d1+head+kpcn,0.0721

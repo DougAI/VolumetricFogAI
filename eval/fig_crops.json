@@ -1,0 +1,23 @@
+{
+ "disocclusion": {
+  "seq": "seq_0059",
+  "frame": 15,
+  "y": 384,
+  "x": 888,
+  "size": 160
+ },
+ "shaft": {
+  "seq": "seq_0099",
+  "frame": 15,
+  "y": 384,
+  "x": 848,
+  "size": 160
+ },
+ "ghost": {
+  "seq": "seq_0039",
+  "frame": 15,
+  "y": 528,
+  "x": 272,
+  "size": 160
+ }
+}

@@ -1,0 +1,110 @@
+[
+ {
+  "group": "all",
+  "method": "bilinear",
+  "sequences": 20,
+  "psnr": 42.0306042186196,
+  "ssim": 0.9453966867178678,
+  "flip": 0.02402293290651869,
+  "temporal": 0.008468176096212119
+ },
+ {
+  "group": "all",
+  "method": "bilateral",
+  "sequences": 20,
+  "psnr": 42.64375680974771,
+  "ssim": 0.946241344511509,
+  "flip": 0.023518870389671064,
+  "temporal": 0.008414887463829169
+ },
+ {
+  "group": "all",
+  "method": "temporal",
+  "sequences": 20,
+  "psnr": 47.09774302302841,
+  "ssim": 0.9888902701437473,
+  "flip": 0.02427824211481493,
+  "temporal": 0.002327949944786572
+ },
+ {
+  "group": "all",
+  "method": "neural",
+  "sequences": 20,
+  "psnr": 54.83081794384238,
+  "ssim": 0.9979913117364049,
+  "flip": 0.01144347903173184,
+  "temporal": 0.0012529453604171673
+ },
+ {
+  "group": "dolly",
+  "method": "bilinear",
+  "sequences": 10,
+  "psnr": 43.18182171842851,
+  "ssim": 0.9562543954700231,
+  "flip": 0.022068372223293407,
+  "temporal": 0.007360751025068263
+ },
+ {
+  "group": "dolly",
+  "method": "bilateral",
+  "sequences": 10,
+  "psnr": 43.79035431169841,
+  "ssim": 0.957102668657899,
+  "flip": 0.021600355964619667,
+  "temporal": 0.007318051741458475
+ },
+ {
+  "group": "dolly",
+  "method": "temporal",
+  "sequences": 10,
+  "psnr": 46.62192234821062,
+  "ssim": 0.9908041670918465,
+  "flip": 0.03061084132932592,
+  "temporal": 0.0019915795789953944
+ },
+ {
+  "group": "dolly",
+  "method": "neural",
+  "sequences": 10,
+  "psnr": 55.701971763304506,
+  "ssim": 0.9985335972160101,
+  "flip": 0.011784253508085384,
+  "temporal": 0.0010228097531944512
+ },
+ {
+  "group": "fast_pan",
+  "method": "bilinear",
+  "sequences": 10,
+  "psnr": 40.87938671881069,
+  "ssim": 0.9345389779657125,
+  "flip": 0.025977493589743973,
+  "temporal": 0.009575601167355974
+ },
+ {
+  "group": "fast_pan",
+  "method": "bilateral",
+  "sequences": 10,
+  "psnr": 41.497159307797006,
+  "ssim": 0.935380020365119,
+  "flip": 0.025437384814722463,
+  "temporal": 0.009511723186199864
+ },
+ {
+  "group": "fast_pan",
+  "method": "temporal",
+  "sequences": 10,
+  "psnr": 47.5735636978462,
+  "ssim": 0.9869763731956482,
+  "flip": 0.017945642900303937,
+  "temporal": 0.00266432031057775
+ },
+ {
+  "group": "fast_pan",
+  "method": "neural",
+  "sequences": 10,
+  "psnr": 53.95966412438027,
+  "ssim": 0.9974490262567997,
+  "flip": 0.011102704555378295,
+  "temporal": 0.0014830809676398833
+ }
+]

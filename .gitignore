@@ -439,3 +439,7 @@ training/runs/
 *.pt
 __pycache__/
 training/export/
+
+# evaluation: keep tables/figures, not videos or logs
+eval/*.mp4
+eval/*.log
