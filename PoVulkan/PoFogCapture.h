@@ -114,6 +114,7 @@ struct SPoFogCaptureState
 	std::vector<double> mConvergenceT;   // same for transmittance
 	bool mPendingReadback = false;
 	bool mFinishPending = false;      // every sequence was already on disk (resume)
+	bool mAborted = false;            // refused to capture (focus mesh missing); exits without writing
 	uint32_t mSkipped = 0;
 	uint32_t mCapturedSequences = 0;
 	bool mPendingSnapshot = false;

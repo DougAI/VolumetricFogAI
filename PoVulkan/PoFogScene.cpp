@@ -1140,13 +1140,34 @@ void NPoFogSceneBehavior::update_frame(SPoFogSceneState &inOutState, SPoFogScene
 	glm::vec3 const center = 0.5f * (worldMin + worldMax);
 	float const radius = std::max(0.5f * glm::length(worldMax - worldMin), 1e-3f);
 	inOutState.mSceneSphere = glm::vec4(center, radius);
-	if (!drawItems.empty())
+	// camera paths orbit the focus mesh; when it did not load (e.g. models/ is gitignored and the .obj is missing on
+	// this machine) fall back to the whole scene and let the capture refuse to run
+	SPoFogDrawItem const *pFocus = nullptr;
+	for (SPoFogDrawItem const &item : drawItems)
 	{
-		SPoFogDrawItem const &focus = drawItems.front();
-		glm::vec3 const localCenter = 0.5f * (focus.mBoundsMin + focus.mBoundsMax);
-		float const localRadius = 0.5f * glm::length(focus.mBoundsMax - focus.mBoundsMin);
-		inOutState.mFocusSphere = glm::vec4(glm::vec3(focus.mModel * glm::vec4(localCenter, 1.0f)), localRadius);
+		if (item.mIsFocus)
+		{
+			pFocus = &item;
+			break;
+		}
 	}
+	if (pFocus != nullptr)
+	{
+		glm::vec3 const localCenter = 0.5f * (pFocus->mBoundsMin + pFocus->mBoundsMax);
+		float const localRadius = 0.5f * glm::length(pFocus->mBoundsMax - pFocus->mBoundsMin);
+		inOutState.mFocusSphere = glm::vec4(glm::vec3(pFocus->mModel * glm::vec4(localCenter, 1.0f)), localRadius);
+	}
+	else
+	{
+		static bool sWarned = false;
+		if (!sWarned)
+		{
+			sWarned = true;
+			std::printf("[Fog] WARNING: focus mesh not loaded, camera paths use the whole-scene sphere (radius %.2f)\n", radius);
+		}
+		inOutState.mFocusSphere = inOutState.mSceneSphere;
+	}
+	inOutState.mFocusValid = pFocus != nullptr;
 
 	glm::vec3 const dir = glm::normalize(inOutState.mLight.mDirection);
 	glm::vec3 const up = std::abs(dir.z) > 0.99f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);

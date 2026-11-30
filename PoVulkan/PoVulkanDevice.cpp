@@ -667,6 +667,7 @@ namespace NPoVulkanDevicePrivate
 			item.mModel = gameObjectsResources[i].mCurrentModel;
 			item.mBoundsMin = cached->second.first;
 			item.mBoundsMax = cached->second.second;
+			item.mIsFocus = i == 0; // game object 0 holds the default mesh (viking room)
 		}
 	}
 

@@ -126,6 +126,7 @@ struct SPoFogDrawItem
 	glm::mat4 mModel = glm::mat4(1.0f);
 	glm::vec3 mBoundsMin = glm::vec3(0.0f); // object space
 	glm::vec3 mBoundsMax = glm::vec3(0.0f);
+	bool mIsFocus = false;                  // the default mesh (game object 0): camera paths orbit it
 };
 
 struct SPoFogImage
@@ -173,7 +174,8 @@ struct SPoFogSceneState
 	float mFar = 10.0f;
 	glm::mat4 mLightViewProj = glm::mat4(1.0f);
 	glm::vec4 mSceneSphere = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);  // everything drawn (shadow fit)
-	glm::vec4 mFocusSphere = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);  // first draw item (camera paths)
+	glm::vec4 mFocusSphere = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);  // focus draw item (camera paths); whole scene if it is missing
+	bool mFocusValid = false;                                     // false: the focus mesh did not load, mFocusSphere = mSceneSphere
 
 	// reference accumulation
 	bool mReferenceActive = false;

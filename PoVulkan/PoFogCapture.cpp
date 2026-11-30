@@ -451,6 +451,17 @@ SPoFogFramePlan NPoFogCaptureBehavior::plan_frame(SPoFogCaptureState &inOutState
 	}
 	if (inOutState.mCameraSphere.w <= 0.0f)
 	{
+		if (inOutState.mCaptureActive && !inOutFogState.mFocusValid)
+		{
+			// without the focus mesh the paths orbit the whole scene (the 16 x 16 test slab), which puts the cameras
+			// beyond the far plane: every frame would be fog over empty sky
+			std::printf("[Capture] ERROR: focus mesh (game object 0, the default .obj in models/) is not loaded; refusing to capture\n");
+			std::fflush(stdout);
+			inOutState.mFinishPending = true;
+			inOutState.mAborted = true;
+			plan.mView = camera_view(SPoCameraPathParams{}, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), 0.0f);
+			return plan;
+		}
 		inOutState.mCameraSphere = inOutFogState.mFocusSphere;
 		std::printf("[Capture] camera sphere centre (%.3f, %.3f, %.3f) radius %.3f\n", inOutState.mCameraSphere.x, inOutState.mCameraSphere.y,
 			inOutState.mCameraSphere.z, inOutState.mCameraSphere.w);
@@ -640,6 +651,12 @@ bool NPoFogCaptureBehavior::after_submit(SPoFogCaptureState &inOutState, SPoFogC
 	if (!inOutState.mCaptureActive)
 	{
 		return false;
+	}
+	if (inOutState.mAborted)
+	{
+		inOutState.mCaptureActive = false;
+		inOutState.mCaptureDone = true;
+		return true;
 	}
 	if (inOutState.mFinishPending)
 	{
