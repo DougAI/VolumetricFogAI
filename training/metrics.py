@@ -28,10 +28,12 @@ def _gaussian(window: int = 11, sigma: float = 1.5, device=None):
 
 
 def ssim(output: torch.Tensor, reference: torch.Tensor) -> float:
-    a = tonemap(output[:, :3]).float()
-    b = tonemap(reference[:, :3]).float()
+    # float64: blur(a*a) - mu^2 cancels catastrophically in reduced precision. On CUDA, cuDNN may pick a TF32
+    # convolution for some memory layouts (e.g. tensors permuted from HWC numpy arrays), which pushed SSIM above 1.
+    a = tonemap(output[:, :3]).double().contiguous()
+    b = tonemap(reference[:, :3]).double().contiguous()
     c = a.shape[1]
-    g = _gaussian(device=a.device)
+    g = _gaussian(device=a.device).double()
     kx = g.view(1, 1, 1, -1).repeat(c, 1, 1, 1)
     ky = g.view(1, 1, -1, 1).repeat(c, 1, 1, 1)
 

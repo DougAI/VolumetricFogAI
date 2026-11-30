@@ -82,6 +82,8 @@ def main():
     parser.add_argument("--val", nargs="*", default=["seq_0003"], help="held-out sequence names")
     parser.add_argument("--val-frac", type=float, default=0.0,
                         help="if > 0, hold out every round(1/frac)-th sequence instead of --val")
+    parser.add_argument("--val-per-path", type=int, default=0,
+                        help="if > 0, hold out K sequences per camera path type (stratified; overrides --val-frac / --val)")
     parser.add_argument("--lazy", action="store_true",
                         help="memory-map training sequences instead of loading them (captures larger than RAM)")
     parser.add_argument("--workers", type=int, default=0, help="background threads prefetching batches (use with --lazy)")
@@ -101,7 +103,15 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     autocast = device.type == "cuda" and not args.no_amp
     names = [p.name for p in sequence_dirs(args.data)]
-    if args.val_frac > 0:
+    if args.val_per_path > 0:
+        # stratified by camera path: K sequences per path type, evenly spread over that path's sequences
+        by_path = {}
+        for n in names:
+            path = json.loads((Path(args.data) / n / "params.json").read_text())["camera"]["path"]
+            by_path.setdefault(path, []).append(n)
+        val_names = sorted(group[int((j + 0.5) * len(group) / args.val_per_path)]
+                           for group in by_path.values() for j in range(min(args.val_per_path, len(group))))
+    elif args.val_frac > 0:
         step = max(1, round(1.0 / args.val_frac))
         val_names = names[step - 1::step]
     else:
