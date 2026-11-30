@@ -49,8 +49,18 @@ struct FOut
 	float2 motion : SV_TARGET1; // current UV - previous UV (RG16F)
 }
 
+// Motion of a point that was behind (or on) the previous camera's eye plane, e.g. right after a camera cut: the
+// projection is undefined there (w <= 0 gives inf / mirrored UVs). This finite sentinel (RG16F-safe) is far beyond
+// the fog reprojection's motion limit, so Pass 2 treats the pixel as a cut (fog_reproject.slang, MOTION_LIMIT_PX).
+static const float MOTION_INVALID = 1024.0;
+static const float MIN_PREV_W = 1e-4;
+
 float2 motion_vector(VOut input)
 {
+	if (input.prevClip.w <= MIN_PREV_W)
+	{
+		return float2(MOTION_INVALID);
+	}
 	float2 currUV = input.currClip.xy / input.currClip.w * 0.5 + 0.5;
 	float2 prevUV = input.prevClip.xy / input.prevClip.w * 0.5 + 0.5;
 	return currUV - prevUV;

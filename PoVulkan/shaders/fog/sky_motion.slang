@@ -40,9 +40,16 @@ FsOut fsMain(VsOut input)
 {
     float2 uv = input.position.xy * pc.viewport.zw;
     float4 previous = mul(pc.currentToPreviousClip, float4(uv * 2.0 - 1.0, 1.0, 1.0));
-    float2 previousUV = previous.xy / previous.w * 0.5 + 0.5;
     FsOut output;
     output.color = float4(0.0);
+    if (previous.w <= 1e-4)
+    {
+        // direction behind the previous camera (camera cut / > 90 degree turn): same sentinel as simple_shader.slang,
+        // which the fog reprojection treats as a cut
+        output.motion = float2(1024.0);
+        return output;
+    }
+    float2 previousUV = previous.xy / previous.w * 0.5 + 0.5;
     output.motion = uv - previousUV;
     return output;
 }
