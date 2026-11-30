@@ -6,6 +6,7 @@
 //   SOURCE_REFERENCE  accumulated full-res reference
 //   SOURCE_TEMPORAL   temporal-accumulation baseline history, depth-aware bilateral upsample
 //   SOURCE_NEURAL     neural (KPCN) history, depth-aware bilateral upsample
+//   SOURCE_FROXEL     froxel volume baseline, already applied at full res into fogFull (binding 7)
 // Temporal / neural histories are in normalised radiance (rgb * exposure / intensity); they are
 // de-normalised here. The bilateral upsample mirrors training/model.py bilateral_upsample().
 //
@@ -40,6 +41,7 @@ static const uint SOURCE_NOISY = 1;
 static const uint SOURCE_REFERENCE = 2;
 static const uint SOURCE_TEMPORAL = 3;
 static const uint SOURCE_NEURAL = 4;
+static const uint SOURCE_FROXEL = 5;   // fogFull written by fog_froxel.slang csApply (normalised)
 
 struct CompositePushConstants
 {
@@ -105,6 +107,12 @@ void csComposite(uint3 id : SV_DispatchThreadID)
     {
         float4 normalised = bilateral_upsample(int2(id.xy));
         fogFullOut[id.xy] = normalised;
+        float denormalise = max(light.colorIntensity.a, 1e-6) / RADIANCE_EXPOSURE;
+        fog = float4(normalised.rgb * denormalise, normalised.a);
+    }
+    else if (pc.source == SOURCE_FROXEL)
+    {
+        float4 normalised = fogFullOut[id.xy];
         float denormalise = max(light.colorIntensity.a, 1e-6) / RADIANCE_EXPOSURE;
         fog = float4(normalised.rgb * denormalise, normalised.a);
     }

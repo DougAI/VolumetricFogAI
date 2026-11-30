@@ -1538,7 +1538,7 @@ void NPoFogSceneBehavior::draw_imgui(SPoFogSceneState &inOutState)
 	{
 		inOutState.mDebugView = static_cast<EPoFogDebugView>(view);
 	}
-	static char const *sSources[] = { "scene only", "raw 1-spp (bilinear)", "reference", "temporal baseline", "neural" };
+	static char const *sSources[] = { "scene only", "raw 1-spp (bilinear)", "reference", "temporal baseline", "neural", "froxel (Wronski/Hillaire)" };
 	int source = static_cast<int>(inOutState.mCompositeSource);
 	if (ImGui::Combo("fog", &source, sSources, IM_ARRAYSIZE(sSources)))
 	{

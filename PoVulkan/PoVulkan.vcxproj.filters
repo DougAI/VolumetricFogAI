@@ -81,6 +81,9 @@
     <ClCompile Include="PoFogNet.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="PoFogFroxel.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="PoFogReplay.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -204,6 +207,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="PoFogNet.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="PoFogFroxel.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="PoFogReplay.h">

@@ -52,6 +52,7 @@ enum class EPoFogCompositeSource : int
 	Reference,          // progressive full-res reference
 	Temporal,           // temporal-accumulation baseline (Pass 2 + fixed alpha) + bilateral upsample
 	Neural,             // Pass 2 + recurrent KPCN U-Net + bilateral upsample
+	Froxel,             // froxel volume baseline (Wronski 2014 / Hillaire 2015), PoFogFroxel
 	Count
 };
 

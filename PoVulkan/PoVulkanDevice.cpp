@@ -683,7 +683,8 @@ namespace NPoVulkanDevicePrivate
 		std::vector<SPoFogDrawItem> const &fogDrawItems,
 		SPoFogFramePlan const &plan, SPoFogCaptureState &captureState, SPoFogCaptureResources const &captureResources,
 		bool const headless, SPoFogNetState &netState, SPoFogNetResources const &netResources,
-		SPoFogReplayState const &replayState, SPoFogReplayResources const &replayResources)
+		SPoFogReplayState const &replayState, SPoFogReplayResources const &replayResources,
+		SPoFogFroxelState &froxelState, SPoFogFroxelResources const &froxelResources)
 	{
 		NPoVulkanDeviceBehavior::begin_command_buffer(commandBuffer, /*flags*/0);
 		NPoGpuTimerBehavior::begin_frame(gpuTimerState, gpuTimerResources, commandBuffer, static_cast<uint32_t>(currentFrame));
@@ -717,6 +718,8 @@ namespace NPoVulkanDevicePrivate
 		{
 			// Pass 2 + Pass 3 (+ KPCN) for the temporal baseline / neural modes
 			NPoFogNetBehavior::record(commandBuffer, netState, netResources, fogState, fogResources, frameIndex, gpuTimerState, gpuTimerResources);
+			// froxel volume baseline (no-op unless it is the composite source)
+			NPoFogFroxelBehavior::record(commandBuffer, froxelState, froxelResources, fogState, frameIndex, gpuTimerState, gpuTimerResources);
 		}
 		NPoFogSceneBehavior::record_composite(commandBuffer, fogState, fogResources, frameIndex, gpuTimerState, gpuTimerResources);
 		NPoFogReplayBehavior::record_readback(commandBuffer, replayState, replayResources, fogState, fogResources, netState, netResources);
@@ -1468,6 +1471,8 @@ void NPoVulkanDeviceBehavior::recreate_swap_chains_for_resize(SPoVulkanDeviceRes
 			inOutState.mMemoryProperties, windowResources.mCommandPool, inOutState.mGraphicsQueue, windowState.mSwapchain.mExtent);
 		NPoFogNetBehavior::resize(windowResources.mFogNet, windowState.mFogNet, inOutResources.mLogicalDevice, inOutState.mMemoryProperties,
 			windowState.mFogScene, windowResources.mFogScene);
+		NPoFogFroxelBehavior::resize(windowResources.mFogFroxel, windowState.mFogFroxel, inOutResources.mLogicalDevice,
+			windowState.mFogScene, windowResources.mFogScene);
 		windowState.mGui = NPoGuiBehavior::init(windowResources.mGui, windowSettings.mGui, inOutResources.mLogicalDevice,
 			extent.width, extent.height, pWindow, inOutState.mSurfaceFormat.format, VK_API_VERSION_1_4, inOutState.mInstance, 
 			inOutState.mPhysicalDevice, windowResources.mCommandPool, inOutState.mQueueFamilyIndices.graphicsFamily.value(), 
@@ -1537,6 +1542,9 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 	windowState.mFogReplay = NPoFogReplayBehavior::init(windowResources.mFogReplay, inOutResources.mLogicalDevice, state.mMemoryProperties,
 		windowState.mFogScene, windowState.mFogNet);
 	windowState.mFogNet.mWriteHead = windowState.mFogReplay.mActive;   // the replay dumps the head tensor
+	windowState.mFogFroxel = NPoFogFroxelBehavior::init(windowResources.mFogFroxel, windowSettings.mFogFroxel, inOutResources.mLogicalDevice,
+		state.mMemoryProperties, inOutResources.mCache, windowResources.mCommandPool, state.mGraphicsQueue,
+		windowState.mFogScene, windowResources.mFogScene, windowSettings.mFogScene.mShaderDirectory);
 	windowState.mFogCapture = NPoFogCaptureBehavior::init(windowResources.mFogCapture, windowSettings.mFogCapture, inOutResources.mLogicalDevice,
 		state.mMemoryProperties, windowState.mFogScene);
 
@@ -1638,6 +1646,7 @@ void NPoVulkanDeviceBehavior::close_window(SPoVulkanDeviceResources &inOutResour
 	NPoFogCaptureBehavior::cleanup(windowResources.mFogCapture, windowState.mFogCapture, inOutResources.mLogicalDevice);
 	NPoFogReplayBehavior::cleanup(windowResources.mFogReplay, windowState.mFogReplay, inOutResources.mLogicalDevice);
 	NPoFogNetBehavior::cleanup(windowResources.mFogNet, windowState.mFogNet, inOutResources.mLogicalDevice);
+	NPoFogFroxelBehavior::cleanup(windowResources.mFogFroxel, windowState.mFogFroxel, inOutResources.mLogicalDevice);
 	NPoFogSceneBehavior::cleanup(windowResources.mFogScene, windowState.mFogScene, inOutResources.mLogicalDevice);
 	vkDestroyCommandPool(inOutResources.mLogicalDevice, windowResources.mCommandPool, nullptr);
 	vkDestroySurfaceKHR(inOutState.mInstance, windowResources.mSurface, nullptr);
@@ -1748,7 +1757,7 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 			windowState.mGpuTimer, windowResources.mGpuTimer,
 			fogState, windowResources.mFogScene, windowSettings.mFogScene, fogDrawItems,
 			plan, windowState.mFogCapture, windowResources.mFogCapture, headless, windowState.mFogNet, windowResources.mFogNet,
-			windowState.mFogReplay, windowResources.mFogReplay);
+			windowState.mFogReplay, windowResources.mFogReplay, windowState.mFogFroxel, windowResources.mFogFroxel);
 		if (plan.mAdvance)
 		{
 			NPoFogSceneBehavior::end_frame(fogState);

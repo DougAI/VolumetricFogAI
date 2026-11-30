@@ -22,6 +22,9 @@
 *	  depth_half   [H/2, W/2]     linear depth of the nearest surface in each 2x2 footprint
 *	  motion       [H,   W,   2]  current UV - previous UV
 *	  reference    [H,   W,   4]  mean of PO_CAPTURE_SPP samples (rgb in-scatter, a transmittance)
+*	  froxel       [H,   W,   4]  only with PO_FOG_COMPOSITE=5: froxel baseline (normalised rgb * 8 / intensity, a T)
+*	PO_CAPTURE_ONLY=3,9,...: capture only these sequence indices (seeding is per sequence, so they reproduce a full run).
+*	Temporal histories (froxel volume) restart at each new sequence.
 */
 
 #include "PoGlfw.h"
@@ -115,6 +118,8 @@ struct SPoFogCaptureState
 	bool mPendingReadback = false;
 	bool mFinishPending = false;      // every sequence was already on disk (resume)
 	bool mAborted = false;            // refused to capture (focus mesh missing); exits without writing
+	std::vector<uint32_t> mOnly;      // PO_CAPTURE_ONLY=3,9,...: capture only these sequence indices (others are skipped)
+	bool mCaptureFroxel = false;      // PO_FOG_COMPOSITE=5 at start-up: also run and write the froxel baseline
 	uint32_t mSkipped = 0;
 	uint32_t mCapturedSequences = 0;
 	bool mPendingSnapshot = false;

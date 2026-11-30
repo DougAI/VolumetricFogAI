@@ -14,6 +14,7 @@
 #include "PoFogScene.h"
 #include "PoFogCapture.h"
 #include "PoFogNet.h"
+#include "PoFogFroxel.h"
 #include "PoFogReplay.h"
 
 #include <array>
@@ -39,6 +40,7 @@ struct SPoVulkanWindowSettings
 	SPoFogSceneSettings mFogScene;
 	SPoFogCaptureSettings mFogCapture;
 	SPoFogNetSettings mFogNet;
+	SPoFogFroxelSettings mFogFroxel;
 	SPoVulkanPipelineSettings mPipeline = {};
 	static int const skMaxShaders = 10;
 };
@@ -57,6 +59,7 @@ struct SPoVulkanWindowState
 	SPoFogSceneState mFogScene = {};
 	SPoFogCaptureState mFogCapture = {};
 	SPoFogNetState mFogNet = {};
+	SPoFogFroxelState mFogFroxel = {};
 	SPoFogReplayState mFogReplay = {};
 };
 
@@ -79,6 +82,7 @@ struct SPoVulkanWindowResources
 	SPoFogSceneResources mFogScene = {};
 	SPoFogCaptureResources mFogCapture = {};
 	SPoFogNetResources mFogNet = {};
+	SPoFogFroxelResources mFogFroxel = {};
 	SPoFogReplayResources mFogReplay = {};
 };
 

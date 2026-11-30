@@ -49,7 +49,7 @@ namespace NPoFogCapturePrivate
 	// readback buffer sections
 	struct SLayout
 	{
-		VkDeviceSize mNoisy = 0, mDepth = 0, mMotion = 0, mReference = 0, mSnapshot = 0, mTotal = 0;
+		VkDeviceSize mNoisy = 0, mDepth = 0, mMotion = 0, mReference = 0, mSnapshot = 0, mFroxel = 0, mTotal = 0;
 	};
 
 	SLayout layout_for(SPoFogSceneState const &fogState)
@@ -62,7 +62,8 @@ namespace NPoFogCapturePrivate
 		layout.mMotion = align_up(layout.mDepth + full * 4, 256);
 		layout.mReference = align_up(layout.mMotion + full * 4, 256);
 		layout.mSnapshot = align_up(layout.mReference + full * 16, 256);
-		layout.mTotal = align_up(layout.mSnapshot + full * 16, 256);
+		layout.mFroxel = align_up(layout.mSnapshot + full * 16, 256);
+		layout.mTotal = align_up(layout.mFroxel + full * 8, 256);
 		return layout;
 	}
 
@@ -255,6 +256,7 @@ SPoFogCaptureState NPoFogCaptureBehavior::init(SPoFogCaptureResources &outResour
 {
 	using namespace NPoFogCapturePrivate;
 	SPoFogCaptureState state;
+	state.mCaptureFroxel = fogState.mCompositeSource == EPoFogCompositeSource::Froxel;
 	std::string const path = get_env("PO_CAMERA_PATH");
 	if (!path.empty())
 	{
@@ -276,6 +278,17 @@ SPoFogCaptureState NPoFogCaptureBehavior::init(SPoFogCaptureResources &outResour
 	state.mSnapshotSpp = std::clamp(env_uint("PO_CAPTURE_SNAPSHOT_SPP", state.mSpp / 2), 1u, state.mSpp - 1);
 	state.mSppPerIteration = std::max(1u, env_uint("PO_CAPTURE_SPP_PER_FRAME", 32));
 	state.mBaseSeed = env_uint("PO_CAPTURE_SEED", 1);
+	{
+		std::stringstream only(get_env("PO_CAPTURE_ONLY"));
+		std::string item;
+		while (std::getline(only, item, ','))
+		{
+			if (!item.empty())
+			{
+				state.mOnly.push_back(static_cast<uint32_t>(std::stoul(item)));
+			}
+		}
+	}
 
 	SLayout const layout = layout_for(fogState);
 	// npy sizes per saved frame (float16): noisy + depth + depth_half + motion + reference
@@ -491,7 +504,8 @@ SPoFogFramePlan NPoFogCaptureBehavior::plan_frame(SPoFogCaptureState &inOutState
 	if (inOutState.mFrame == -1 && !inOutState.mAccumulating)
 	{
 		// resumable: sequences whose params.json exists were completed by an earlier run
-		while (inOutState.mSequence < inOutState.mSequences && std::filesystem::exists(std::filesystem::path(sequence_dir(inOutState)) / "params.json"))
+		while (inOutState.mSequence < inOutState.mSequences && (std::filesystem::exists(std::filesystem::path(sequence_dir(inOutState)) / "params.json")
+			|| (!inOutState.mOnly.empty() && std::find(inOutState.mOnly.begin(), inOutState.mOnly.end(), inOutState.mSequence) == inOutState.mOnly.end())))
 		{
 			std::printf("[Capture] sequence %u already complete, skipping\n", inOutState.mSequence);
 			++inOutState.mSequence;
@@ -505,8 +519,9 @@ SPoFogFramePlan NPoFogCaptureBehavior::plan_frame(SPoFogCaptureState &inOutState
 			plan.mAdvance = false;
 			return plan;
 		}
-		// new sequence: randomise and apply parameters
+		// new sequence: randomise and apply parameters; temporal histories (froxel volume) restart at the cut
 		randomize_sequence(inOutState, inOutFogState.mSceneSphere);
+		inOutFogState.mHistoryValid = false;
 		inOutState.mFrameLog.clear();
 		inOutState.mSequenceStartSeconds = now_seconds();
 		std::error_code error;
@@ -514,8 +529,9 @@ SPoFogFramePlan NPoFogCaptureBehavior::plan_frame(SPoFogCaptureState &inOutState
 	}
 	inOutFogState.mMedium = inOutState.mMedium;
 	inOutFogState.mLight = inOutState.mLight;
-	inOutFogState.mCompositeSource = EPoFogCompositeSource::Reference;
-	inOutFogState.mReferenceActive = false; // the capture drives the reference directly
+	// the capture drives the reference directly; with PO_FOG_COMPOSITE=5 the froxel baseline also runs (froxel.npy)
+	inOutFogState.mCompositeSource = inOutState.mCaptureFroxel ? EPoFogCompositeSource::Froxel : EPoFogCompositeSource::Reference;
+	inOutFogState.mReferenceActive = false;
 	inOutFogState.mReferenceTarget = inOutState.mSpp;
 
 	// deterministic clock: sequence s, frame f -> t = f * dt (the camera path adds its own offset)
@@ -596,6 +612,11 @@ void NPoFogCaptureBehavior::record_readback(VkCommandBuffer cmd, SPoFogFramePlan
 	{
 		copy(fogResources.mReferenceAccum.mImage, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT, full, layout.mReference);
 		copy(fogResources.mFogNoisy.mImage, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT, half, layout.mNoisy);
+		if (fogState.mCompositeSource == EPoFogCompositeSource::Froxel)
+		{
+			// froxel baseline output for this sim frame (fogFull, normalised rgb + T, written when the scene rendered)
+			copy(fogResources.mFogFull.mImage, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT, full, layout.mFroxel);
+		}
 
 		// depth + motion live in SHADER_READ_ONLY_OPTIMAL: go through TRANSFER_SRC_OPTIMAL and back
 		VkImage const depth = fogResources.mDepth[NPoFogSceneBehavior::current_depth_index(fogState)].mImage;
@@ -743,6 +764,10 @@ bool NPoFogCaptureBehavior::after_submit(SPoFogCaptureState &inOutState, SPoFogC
 		}
 	}
 	bytes += write_npy_f16(dir / (std::string(prefix) + "reference.npy"), reference.data(), { h, w, 4 });
+	if (fogState.mCompositeSource == EPoFogCompositeSource::Froxel)
+	{
+		bytes += write_npy_f16(dir / (std::string(prefix) + "froxel.npy"), reinterpret_cast<uint16_t const *>(pBase + layout.mFroxel), { h, w, 4 });
+	}
 	double const relRgb = sumRgb > 0.0 ? diffRgb / sumRgb : 0.0;
 	double const relT = sumT > 0.0 ? diffT / sumT : 0.0;
 	inOutState.mConvergence.push_back(relRgb);

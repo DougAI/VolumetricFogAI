@@ -21,6 +21,10 @@ set FLAGS=-target spirv -profile spirv_1_5 -O2 -matrix-layout-column-major
 "%SLANGC%" fog_composite.slang -entry csComposite -stage compute %FLAGS% -o fog_composite.cs.spv || goto :fail
 "%SLANGC%" fog_reproject.slang -entry csReproject -stage compute %FLAGS% -o fog_reproject.cs.spv || goto :fail
 "%SLANGC%" fog_kpcn.slang -entry csKpcn -stage compute %FLAGS% -o fog_kpcn.cs.spv || goto :fail
+rem froxel volumetric fog baseline (Wronski 2014 / Hillaire 2015)
+"%SLANGC%" fog_froxel.slang -entry csInject -stage compute %FLAGS% -o fog_froxel_inject.cs.spv || goto :fail
+"%SLANGC%" fog_froxel.slang -entry csIntegrate -stage compute %FLAGS% -o fog_froxel_integrate.cs.spv || goto :fail
+"%SLANGC%" fog_froxel.slang -entry csApply -stage compute %FLAGS% -o fog_froxel_apply.cs.spv || goto :fail
 rem cooperative-matrix variant (SPIR-V 1.6 + SPV_KHR_cooperative_matrix); validated with spirv-val even where the GPU lacks the extension
 for %%C in (16 32 64) do (
 	"%SLANGC%" fog_net_layer.slang -entry csLayer -stage compute %FLAGS% -DUSE_COOPMAT=0 -DMAXC=%%C -o fog_net_layer_scalar_c%%C.cs.spv || goto :fail
