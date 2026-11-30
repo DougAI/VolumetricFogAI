@@ -43,6 +43,7 @@ DISOCCLUSION_THRESHOLD = 0.05   # relative depth difference
 RADIANCE_EXPOSURE = 8.0         # see 'Radiance normalisation'
 FAR_PLANE = 10.0                # matches PoVulkan (params.json "far")
 MOTION_INPUT_SCALE = 1.0 / 16.0 # half-res pixels -> network input units
+MOTION_LIMIT_PX = 64.0          # larger or non-finite motion = camera cut (see sanitize_motion)
 
 
 def tonemap(x: torch.Tensor) -> torch.Tensor:
@@ -76,16 +77,30 @@ def reproject(motion_half_px: torch.Tensor, depth_half: torch.Tensor, prev_depth
     if prev_depth_half is None:
         mask = torch.ones_like(depth_half)
         return [torch.zeros_like(b) if b is not None else None for b in prev_buffers], mask
+    motion_half_px, bad_motion = sanitize_motion(motion_half_px)
     uv = pixel_uv(h, w, depth_half.device).expand(n, -1, -1, -1)
     scale = torch.tensor([w, h], device=depth_half.device, dtype=torch.float32).view(1, 2, 1, 1)
     prev_uv = uv - motion_half_px / scale
     outside = ((prev_uv < 0.0) | (prev_uv > 1.0)).any(dim=1, keepdim=True)
     prev_z = bilinear_sample(prev_depth_half, prev_uv)
     depth_reject = torch.abs(depth_half - prev_z) > threshold * depth_half
-    mask = (outside | depth_reject).to(depth_half.dtype)
-    valid = 1.0 - mask
-    warped = [bilinear_sample(b, prev_uv) * valid if b is not None else None for b in prev_buffers]
-    return warped, mask
+    samples = [bilinear_sample(b, prev_uv) if b is not None else None for b in prev_buffers]
+    finite = torch.isfinite(prev_z)
+    for s in samples:
+        if s is not None:
+            finite &= torch.isfinite(s).all(dim=1, keepdim=True)
+    invalid = outside | depth_reject | bad_motion | ~finite
+    # where, not a multiply by (1 - mask): NaN * 0 is NaN (same as fog_reproject.slang)
+    warped = [torch.where(invalid, torch.zeros_like(s), s) if s is not None else None for s in samples]
+    return warped, invalid.to(depth_half.dtype)
+
+
+def sanitize_motion(motion_half_px: torch.Tensor):
+    """Non-finite or > MOTION_LIMIT_PX motion (a point behind the previous camera, e.g. after a camera cut)
+    -> zero motion, flagged so the pixel counts as disoccluded. Never triggers on the captured training data
+    (|motion| <= ~20 half-res px). Returns (motion, bad [N,1,h,w] bool)."""
+    bad = (~torch.isfinite(motion_half_px) | (motion_half_px.abs() > MOTION_LIMIT_PX)).any(dim=1, keepdim=True)
+    return torch.where(bad, torch.zeros_like(motion_half_px), motion_half_px), bad
 
 
 def half_res_motion(motion: torch.Tensor, depth: torch.Tensor) -> torch.Tensor:

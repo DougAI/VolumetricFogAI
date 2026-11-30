@@ -44,7 +44,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from dataset import FAR_PLANE, MOTION_INPUT_SCALE, reproject, tonemap, half_res_motion
+from dataset import FAR_PLANE, MOTION_INPUT_SCALE, reproject, sanitize_motion, tonemap, half_res_motion
 
 LEAKY_SLOPE = 0.1
 UPSAMPLE_DEPTH_SIGMA = 0.05   # relative depth tolerance of the bilateral upsample
@@ -170,7 +170,7 @@ def denoise_step(net: FogUNet, frame: dict, state: RecurrentState):
     (half-res pixels). Returns (full-res output [N,4,H,W], half-res blended, new state, aux)."""
     noisy, depth_half = frame["noisy"], frame["depth_half"]
     n, _, h, w = noisy.shape
-    motion_half = half_res_motion(frame["motion"], frame["depth"])
+    motion_half, _ = sanitize_motion(half_res_motion(frame["motion"], frame["depth"]))   # network input motion (Pass 2)
     prev_history = state.history if state.history is not None else torch.zeros(n, 4, h, w, device=noisy.device)
     prev_hidden = state.hidden if state.hidden is not None else torch.zeros(n, HIDDEN_CHANNELS, h, w, device=noisy.device)
     (warped_history, warped_hidden), mask = reproject(motion_half, depth_half, state.depth_half, [prev_history, prev_hidden])

@@ -193,6 +193,28 @@ SPoFogReplayState NPoFogReplayBehavior::init(SPoFogReplayResources &outResources
 	state.mFrames = frames.empty() ? 8u : static_cast<uint32_t>(std::atoi(frames.c_str()));
 	std::string const mode = get_env("PO_REPLAY_MODE");
 	state.mMode = mode == "3" ? EPoFogCompositeSource::Temporal : EPoFogCompositeSource::Neural;
+	if (state.mSequenceDir == "live")
+	{
+		// dump the live renderer (scene, light and camera as configured) instead of replaying a capture
+		state.mLive = true;
+		std::string const prime = get_env("PO_REPLAY_PRIME");
+		state.mPrimeFrames = prime.empty() ? 120 : std::atoi(prime.c_str());
+		if (!netState.mLoaded)
+		{
+			std::printf("[Replay] live dump disabled: no weights\n");
+			return state;
+		}
+		std::error_code error;
+		std::filesystem::create_directories(state.mOutDir, error);
+		SReadbackLayout const rb = readback_layout(fogState, netState);
+		NPoVulkanDeviceBehavior::create_buffer(outResources.mReadback, outResources.mReadbackMemory, device, rb.mTotal, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, memoryProperties);
+		vkMapMemory(device, outResources.mReadbackMemory, 0, rb.mTotal, 0, &outResources.mpReadback);
+		state.mActive = true;
+		std::printf("[Replay] live dump -> %s, %u frames after %d warm-up frames\n", state.mOutDir.c_str(), state.mFrames, state.mPrimeFrames);
+		std::fflush(stdout);
+		return state;
+	}
 
 	std::ifstream jsonFile(std::filesystem::path(state.mSequenceDir) / "params.json");
 	std::stringstream jsonText;
@@ -251,6 +273,11 @@ bool NPoFogReplayBehavior::begin_frame(SPoFogReplayState &inOutState, SPoFogRepl
 		--inOutState.mPrimeFrames;
 		return false;
 	}
+	if (inOutState.mLive)
+	{
+		inOutState.mFrameUploaded = true;   // read back this frame; the scene renders normally
+		return false;
+	}
 	char prefix[32];
 	std::snprintf(prefix, sizeof(prefix), "f%04u_", inOutState.mFrame);
 	std::filesystem::path const dir = inOutState.mSequenceDir;
@@ -286,7 +313,7 @@ void NPoFogReplayBehavior::record_upload(VkCommandBuffer cmd, SPoFogReplayState 
 	SPoFogSceneState const &fogState, SPoFogSceneResources const &fogResources)
 {
 	using namespace NPoFogReplayPrivate;
-	if (!state.mFrameUploaded)
+	if (!state.mFrameUploaded || state.mLive)
 	{
 		return;
 	}

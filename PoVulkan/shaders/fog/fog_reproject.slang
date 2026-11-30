@@ -16,7 +16,8 @@
 //   9  UNIFORM_BUFFER          FogFrame
 //  10  UNIFORM_BUFFER          LightParams
 //
-// Disocclusion: prevUV outside [0,1]^2, |z - z_prev| > 5% of z, or no valid history => mask = 1,
+// Disocclusion: prevUV outside [0,1]^2, |z - z_prev| > 5% of z, no valid history, non-finite or > 64 px motion,
+// or a non-finite history / hidden / previous depth sample => mask = 1,
 // warped history and hidden state = 0.
 
 import fog_common;
@@ -74,7 +75,12 @@ void csReproject(uint3 id : SV_DispatchThreadID)
     }
     float z = float(half(linearize_depth(rawMin, n, f)));      // captured/training depth is fp16
     float2 motionUV = motionFull.Load(int3(best, 0)).rg;
-    float2 motionPx = float2(vector<half, 2>(motionUV * frame.halfSize.xy)); // half-res pixels, fp16 like the training data
+    float2 motionRaw = motionUV * frame.halfSize.xy;
+    // Motion is non-finite or huge where a point was behind the previous camera (e.g. after a camera cut). The fp16
+    // network would overflow to NaN, and the NaN would then live on in the recurrent history / hidden state.
+    // Such pixels count as disoccluded and get zero motion; training data never exceeds ~20 px.
+    bool motionBad = any(!isfinite(motionRaw)) || any(abs(motionRaw) > MOTION_LIMIT_PX);
+    float2 motionPx = motionBad ? float2(0.0) : float2(vector<half, 2>(motionRaw)); // half-res pixels, fp16 like the training data
     depthHalfOut[id.xy] = float4(z, 0.0, 0.0, 0.0);
 
     float2 uv = (float2(id.xy) + 0.5) * frame.halfSize.zw;
@@ -82,10 +88,14 @@ void csReproject(uint3 id : SV_DispatchThreadID)
     bool outside = any(prevUV < 0.0) || any(prevUV > 1.0);
     float prevZ = prevDepthHalf.SampleLevel(prevUV, 0.0).r;
     bool rejected = abs(z - prevZ) > DISOCCLUSION_THRESHOLD * z;
-    float mask = (pc.historyValid == 0u || outside || rejected) ? 1.0 : 0.0;
-    float valid = 1.0 - mask;
-    float4 history = prevHistory.SampleLevel(prevUV, 0.0) * valid;
-    float4 hidden = prevHidden.SampleLevel(prevUV, 0.0) * valid;
+    float4 history = prevHistory.SampleLevel(prevUV, 0.0);
+    float4 hidden = prevHidden.SampleLevel(prevUV, 0.0);
+    bool finiteHistory = all(isfinite(history)) && all(isfinite(hidden)) && isfinite(prevZ);
+    bool invalid = pc.historyValid == 0u || motionBad || outside || rejected || !finiteHistory;
+    float mask = invalid ? 1.0 : 0.0;
+    // select, not a multiply by (1 - mask): NaN * 0 is NaN
+    history = invalid ? float4(0.0) : history;
+    hidden = invalid ? float4(0.0) : hidden;
     warpedHistoryOut[id.xy] = history;
 
     float normalise = RADIANCE_EXPOSURE / max(light.colorIntensity.a, 1e-6);

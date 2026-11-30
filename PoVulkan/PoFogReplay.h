@@ -17,6 +17,11 @@
 *	  fNNNN_depth_half.npy [h, w]      engine half-res linear depth
 *	  fNNNN_fog_full.npy   [H, W, 4]   bilateral-upsampled output (normalised rgb + T)
 *	training/compare_engine.py runs the PyTorch model on the same frames and compares stage by stage.
+*
+*	PO_REPLAY=live [PO_REPLAY_PRIME=120]: no upload. The live renderer runs as configured (window size,
+*	PO_CAMERA_PATH, PO_FOG_COMPOSITE) and the same stages are dumped for PO_REPLAY_FRAMES frames after the warm-up.
+*	For debugging the live path (e.g. NaN in the recurrent state). Frames are written synchronously, so the real-time
+*	camera moves further between dumped frames than at the normal frame rate.
 */
 
 #include "PoGlfw.h"
@@ -31,6 +36,7 @@ struct SPoFogReplayState
 	bool mActive = false;
 	bool mDone = false;
 	bool mFrameUploaded = false;   // this loop iteration replays a frame
+	bool mLive = false;            // PO_REPLAY=live: no upload, dump the live renderer's stages after a warm-up
 	std::string mSequenceDir;
 	std::string mOutDir;
 	uint32_t mFrames = 8;
