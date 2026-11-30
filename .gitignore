@@ -432,3 +432,10 @@ PoVulkan/shaders/fog/*.spv
 
 # captured training data (large)
 data/
+
+# training outputs
+training/checkpoints/
+training/runs/
+*.pt
+__pycache__/
+training/export/

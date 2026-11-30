@@ -1,0 +1,7 @@
+﻿# Python dependencies for the fog denoiser training pipeline (training/) and tools/.
+# PyTorch with CUDA: install the wheel matching your driver from https://pytorch.org (tested: 2.15.0+cu132).
+torch>=2.4
+numpy>=1.26
+pillow>=10.0
+# Optional: NVIDIA FLIP metric (metrics.py reports FLIP as n/a when it is missing)
+# flip-evaluator>=1.6
