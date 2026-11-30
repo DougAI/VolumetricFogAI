@@ -95,8 +95,15 @@ unpacks the same tiles into a groupshared `[Cin][Cout]` matrix.
 
 ## Layer dispatch (`fog_net_layer.slang`)
 
-* Each dispatch is 8 × 8 output pixels per 64-thread workgroup, with `(ceil(W/8), ceil(H/8), 1)` groups at
-  the destination level.
+* Each dispatch is 64 output pixels per 64-thread workgroup at the destination level:
+  * Cooperative-matrix path: 16 × 4 pixels, `(ceil(W/16), ceil(H/4), 1)` groups. Each tile row is 16 consecutive
+    pixels, so a 16-pixel × 16-channel block of an NHWC tensor is one row-major matrix with stride C. The epilogue
+    runs on the accumulator: it starts from the bias, applies LeakyReLU per element, converts to fp16, adds the
+    skip tile and stores the tile straight to the destination buffer.
+  * Scalar path: 8 × 8 pixels, `(ceil(W/8), ceil(H/8), 1)` groups.
+  * Padding columns (`W ≤ x < Wp`) are computed and written like real pixels and never read. Rows `y ≥ H` are skipped.
+* The depthwise input (pooled, upsampled or same-resolution) is staged once per tile in groupshared memory for
+  the 1-pixel halo, 16 channels at a time. Each source texel is resampled once per tile, not once per tap.
 * `y = LeakyReLU_0.1(pointwise(depthwise3x3(resample(src)) + dwBias) + pwBias) [+ skip]`.
   * Depthwise padding is clamp-to-edge on the resampled tensor, equivalent to PyTorch `padding_mode="replicate"`.
   * The skip is added after the activation, matching `model.py`.

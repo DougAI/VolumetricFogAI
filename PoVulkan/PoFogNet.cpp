@@ -528,7 +528,9 @@ void NPoFogNetBehavior::record(VkCommandBuffer cmd, SPoFogNetState &inOutState, 
 			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mLayerPipelines[maxChannels <= 16 ? 0 : (maxChannels <= 32 ? 1 : 2)]);
 			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mLayerLayout, 0, 1, &resources.mLayerSets[i], 0, nullptr);
 			vkCmdPushConstants(cmd, resources.mLayerLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-			vkCmdDispatch(cmd, groups(dstExtent.width, 8), groups(dstExtent.height, 8), 1);
+			// 64 output pixels per workgroup: 16 x 4 for cooperative matrices (one 16-pixel row = one row tile), 8 x 8 scalar
+			uint32_t const tileW = inOutState.mUseCoopMat ? 16u : 8u;
+			vkCmdDispatch(cmd, groups(dstExtent.width, tileW), groups(dstExtent.height, 64u / tileW), 1);
 			compute_barrier(cmd);
 			NPoGpuTimerBehavior::end_scope(timerState, timerResources, cmd, layerScope);
 		}
