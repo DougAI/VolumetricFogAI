@@ -19,6 +19,15 @@ set FLAGS=-target spirv -profile spirv_1_5 -O2 -matrix-layout-column-major
 "%SLANGC%" sky_motion.slang -entry vsMain -stage vertex %FLAGS% -o sky_motion.vs.spv || goto :fail
 "%SLANGC%" sky_motion.slang -entry fsMain -stage fragment %FLAGS% -o sky_motion.fs.spv || goto :fail
 "%SLANGC%" fog_composite.slang -entry csComposite -stage compute %FLAGS% -o fog_composite.cs.spv || goto :fail
+"%SLANGC%" fog_reproject.slang -entry csReproject -stage compute %FLAGS% -o fog_reproject.cs.spv || goto :fail
+"%SLANGC%" fog_kpcn.slang -entry csKpcn -stage compute %FLAGS% -o fog_kpcn.cs.spv || goto :fail
+rem cooperative-matrix variant (SPIR-V 1.6 + SPV_KHR_cooperative_matrix); validated with spirv-val even where the GPU lacks the extension
+for %%C in (16 32 64) do (
+	"%SLANGC%" fog_net_layer.slang -entry csLayer -stage compute %FLAGS% -DUSE_COOPMAT=0 -DMAXC=%%C -o fog_net_layer_scalar_c%%C.cs.spv || goto :fail
+	"%SLANGC%" fog_net_layer.slang -entry csLayer -stage compute -target spirv -profile spirv_1_6 -O2 -matrix-layout-column-major -capability spvCooperativeMatrixKHR -DUSE_COOPMAT=1 -DMAXC=%%C -o fog_net_layer_coopmat_c%%C.cs.spv || goto :fail
+	if exist "%VULKAN_SDK%\Bin\spirv-val.exe" "%VULKAN_SDK%\Bin\spirv-val.exe" --target-env vulkan1.3 fog_net_layer_coopmat_c%%C.cs.spv || goto :fail
+)
+
 
 popd
 echo [fog shaders] compiled

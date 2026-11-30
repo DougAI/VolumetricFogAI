@@ -38,6 +38,8 @@ struct SPoGpuCaps
 	bool mHasFloat16 = false;
 	bool mHasMemoryModel = false;
 	bool mHasMemoryModelDeviceScope = false;
+	bool mHas16BitStorage = false;   // storageBuffer16BitAccess + uniformAndStorageBuffer16BitAccess (half SSBOs)
+	bool mHasCoopMat16x16x16 = false; // subgroup fp16 x fp16 -> fp32 16x16x16 entry (the network's tile shape)
 	VkShaderStageFlags mCoopMatStages = 0;
 	std::vector<SPoCoopMatShape> mCoopMatShapes;
 

@@ -13,6 +13,8 @@
 #include "PoGpuTimer.h"
 #include "PoFogScene.h"
 #include "PoFogCapture.h"
+#include "PoFogNet.h"
+#include "PoFogReplay.h"
 
 #include <array>
 #include <vector>
@@ -36,6 +38,7 @@ struct SPoVulkanWindowSettings
 	SPoGpuTimerSettings mGpuTimer;
 	SPoFogSceneSettings mFogScene;
 	SPoFogCaptureSettings mFogCapture;
+	SPoFogNetSettings mFogNet;
 	SPoVulkanPipelineSettings mPipeline = {};
 	static int const skMaxShaders = 10;
 };
@@ -53,6 +56,8 @@ struct SPoVulkanWindowState
 	SPoGpuTimerState mGpuTimer = {};
 	SPoFogSceneState mFogScene = {};
 	SPoFogCaptureState mFogCapture = {};
+	SPoFogNetState mFogNet = {};
+	SPoFogReplayState mFogReplay = {};
 };
 
 struct SPoVulkanWindowResources
@@ -73,6 +78,8 @@ struct SPoVulkanWindowResources
 	SPoGpuTimerResources mGpuTimer = {};
 	SPoFogSceneResources mFogScene = {};
 	SPoFogCaptureResources mFogCapture = {};
+	SPoFogNetResources mFogNet = {};
+	SPoFogReplayResources mFogReplay = {};
 };
 
 struct SPoVulkanDeviceSettings

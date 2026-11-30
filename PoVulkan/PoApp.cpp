@@ -68,7 +68,7 @@ namespace NPoAppPrivate
 	{
 		for (SPoVulkanWindowState const &windowState : state.mDevice.mWindowStateVector)
 		{
-			if (windowState.mFogCapture.mCaptureActive)
+			if (windowState.mFogCapture.mCaptureActive || windowState.mFogReplay.mActive)
 			{
 				return; // headless capture: no ImGui frames (nothing is presented)
 			}
@@ -348,6 +348,7 @@ namespace NPoAppPrivate
 					NPoGpuTimerBehavior::draw_imgui(windowRenderState.mGpuTimer);
 					ImGui::Separator();
 					NPoFogSceneBehavior::draw_imgui(windowRenderState.mFogScene);
+					NPoFogNetBehavior::draw_imgui(windowRenderState.mFogNet);
 					NPoFogCaptureBehavior::draw_imgui(windowRenderState.mFogCapture);
 				}
 				ImGui::End();

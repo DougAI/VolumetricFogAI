@@ -50,6 +50,8 @@ enum class EPoFogCompositeSource : int
 	None = 0,           // scene only
 	Noisy,              // half-res 1-spp fog, bilinear upsample
 	Reference,          // progressive full-res reference
+	Temporal,           // temporal-accumulation baseline (Pass 2 + fixed alpha) + bilateral upsample
+	Neural,             // Pass 2 + recurrent KPCN U-Net + bilateral upsample
 	Count
 };
 
@@ -211,6 +213,9 @@ struct SPoFogSceneResources
 	SPoFogImage mFogNoisy;
 	std::array<SPoFogImage, 2> mHistory;
 	std::array<SPoFogImage, 2> mHidden;
+	std::array<SPoFogImage, 2> mDepthHalf; // linear depth of the nearest 2x2 texel (.r), ping-pong
+	SPoFogImage mWarpedHistory;           // Pass 2 output: reprojected history (zero where disoccluded)
+	SPoFogImage mFogFull;                 // upsampled fog before compositing (normalised rgb + T), full res
 
 	VkSampler mPointSampler = VK_NULL_HANDLE;
 	VkSampler mLinearSampler = VK_NULL_HANDLE;
@@ -227,7 +232,7 @@ struct SPoFogSceneResources
 	VkDescriptorSetLayout mCompositeSetLayout = VK_NULL_HANDLE;
 	VkPipelineLayout mCompositePipelineLayout = VK_NULL_HANDLE;
 	VkPipeline mCompositePipeline = VK_NULL_HANDLE;
-	VkDescriptorSet mCompositeSet = VK_NULL_HANDLE;
+	std::vector<VkDescriptorSet> mCompositeSets; // [frameInFlight * 2 + depthParity]
 
 	// present / debug view
 	VkDescriptorSetLayout mPresentSetLayout = VK_NULL_HANDLE;
@@ -264,11 +269,13 @@ namespace NPoFogSceneBehavior
 	// Camera-reprojection motion for pixels the scene did not cover (call inside the scene pass, after the draws).
 	void record_sky_motion(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources);
 	void end_scene_rendering(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources);
-	// 1-spp fog (if renderNoisy) + 'referenceSamples' reference samples (reset first if asked) + composite,
-	// each in its own GPU timer scope.
+	// 1-spp fog (if renderNoisy) + 'referenceSamples' reference samples (reset first if asked), each in its own GPU timer scope.
 	void record_fog(VkCommandBuffer cmd, SPoFogSceneState &inOutState, SPoFogSceneResources const &resources, uint32_t frameIndex,
 		SPoGpuTimerState &timerState, SPoGpuTimerResources const &timerResources,
 		bool renderNoisy, uint32_t referenceSamples, bool resetReference);
+	// Full-res composite (after the optional temporal / neural passes).
+	void record_composite(VkCommandBuffer cmd, SPoFogSceneState &inOutState, SPoFogSceneResources const &resources, uint32_t frameIndex,
+		SPoGpuTimerState &timerState, SPoGpuTimerResources const &timerResources);
 	// Records 'count' reference samples (used by both the interactive accumulation and capture).
 	void record_reference_samples(VkCommandBuffer cmd, SPoFogSceneState &inOutState, SPoFogSceneResources const &resources, uint32_t frameIndex, uint32_t count);
 	void record_present(VkCommandBuffer cmd, SPoFogSceneState const &state, SPoFogSceneResources const &resources,

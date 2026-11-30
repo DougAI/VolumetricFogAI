@@ -55,13 +55,16 @@ SPoGpuCaps NPoGpuCapsBehavior::query(VkInstance instance, VkPhysicalDevice physi
 	{
 		features12.pNext = &coopMatFeatures;
 	}
+	VkPhysicalDeviceVulkan11Features features11{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES };
+	features11.pNext = &features12;
 	VkPhysicalDeviceFeatures2 features2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
-	features2.pNext = &features12;
+	features2.pNext = &features11;
 	vkGetPhysicalDeviceFeatures2(physicalDevice, &features2);
 
 	caps.mHasFloat16 = features12.shaderFloat16 == VK_TRUE;
 	caps.mHasMemoryModel = features12.vulkanMemoryModel == VK_TRUE;
 	caps.mHasMemoryModelDeviceScope = features12.vulkanMemoryModelDeviceScope == VK_TRUE;
+	caps.mHas16BitStorage = features11.storageBuffer16BitAccess == VK_TRUE && features11.uniformAndStorageBuffer16BitAccess == VK_TRUE;
 	// coop-matrix SPIR-V needs the Vulkan memory model; only report it usable when both exist
 	caps.mHasCoopMat = coopMatExtension && coopMatFeatures.cooperativeMatrix == VK_TRUE && caps.mHasMemoryModel;
 
@@ -95,6 +98,8 @@ SPoGpuCaps NPoGpuCapsBehavior::query(VkInstance instance, VkPhysicalDevice physi
 			caps.mHasCoopMat = false;
 		}
 	}
+
+	caps.mHasCoopMat16x16x16 = caps.mHasCoopMat && has_fp16_shape(caps, 16, 16, 16, true);
 
 	// timestamps
 	uint32_t queueFamilyCount = 0;
@@ -170,8 +175,8 @@ void NPoGpuCapsBehavior::log(SPoGpuCaps const &caps)
 {
 	std::printf("[GpuCaps] %s  api %u.%u.%u  subgroup %u\n", caps.mDeviceName.c_str(),
 		VK_API_VERSION_MAJOR(caps.mApiVersion), VK_API_VERSION_MINOR(caps.mApiVersion), VK_API_VERSION_PATCH(caps.mApiVersion), caps.mSubgroupSize);
-	std::printf("[GpuCaps] coopMat=%d float16=%d memoryModel=%d (deviceScope=%d) timestamps=%d (%u bits, %.3f ns/tick)\n",
-		caps.mHasCoopMat, caps.mHasFloat16, caps.mHasMemoryModel, caps.mHasMemoryModelDeviceScope,
+	std::printf("[GpuCaps] coopMat=%d (16x16x16 f16->f32: %d) float16=%d 16bitStorage=%d memoryModel=%d (deviceScope=%d) timestamps=%d (%u bits, %.3f ns/tick)\n",
+		caps.mHasCoopMat, caps.mHasCoopMat16x16x16, caps.mHasFloat16, caps.mHas16BitStorage, caps.mHasMemoryModel, caps.mHasMemoryModelDeviceScope,
 		caps.mTimestampsSupported, caps.mTimestampValidBits, caps.mTimestampPeriodNs);
 	for (SPoCoopMatShape const &s : caps.mCoopMatShapes)
 	{

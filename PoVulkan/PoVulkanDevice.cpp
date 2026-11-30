@@ -270,6 +270,9 @@ namespace NPoVulkanDevicePrivate
 		VkPhysicalDeviceVulkan11Features vulkanFeatures11 = {};
 		vulkanFeatures11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
 		vulkanFeatures11.pNext = &vulkanFeatures12;
+		// half-precision SSBOs for the neural fog network (feature tensors + weight blob)
+		vulkanFeatures11.storageBuffer16BitAccess = caps.mHas16BitStorage ? VK_TRUE : VK_FALSE;
+		vulkanFeatures11.uniformAndStorageBuffer16BitAccess = caps.mHas16BitStorage ? VK_TRUE : VK_FALSE;
 		createInfo.pNext = &vulkanFeatures11;
 
 		// this is deprecated so its set to zero
@@ -678,11 +681,14 @@ namespace NPoVulkanDevicePrivate
 		SPoFogSceneState &fogState, SPoFogSceneResources const &fogResources, SPoFogSceneSettings const &fogSettings,
 		std::vector<SPoFogDrawItem> const &fogDrawItems,
 		SPoFogFramePlan const &plan, SPoFogCaptureState &captureState, SPoFogCaptureResources const &captureResources,
-		bool const headless)
+		bool const headless, SPoFogNetState &netState, SPoFogNetResources const &netResources,
+		SPoFogReplayState const &replayState, SPoFogReplayResources const &replayResources)
 	{
 		NPoVulkanDeviceBehavior::begin_command_buffer(commandBuffer, /*flags*/0);
 		NPoGpuTimerBehavior::begin_frame(gpuTimerState, gpuTimerResources, commandBuffer, static_cast<uint32_t>(currentFrame));
 		uint32_t const frameIndex = static_cast<uint32_t>(currentFrame);
+		// replay/dump mode: captured inputs replace the shadow / scene / 1-spp passes
+		NPoFogReplayBehavior::record_upload(commandBuffer, replayState, replayResources, fogState, fogResources);
 
 		if (plan.mRenderScene)
 		{
@@ -706,6 +712,13 @@ namespace NPoVulkanDevicePrivate
 		// 3) fog: 1-spp half-res march, reference samples, composite (own timer scopes); capture copies
 		NPoFogSceneBehavior::record_fog(commandBuffer, fogState, fogResources, frameIndex, gpuTimerState, gpuTimerResources,
 			plan.mRenderScene, plan.mReferenceSamples, plan.mResetReference);
+		if (plan.mRenderScene || replayState.mFrameUploaded)
+		{
+			// Pass 2 + Pass 3 (+ KPCN) for the temporal baseline / neural modes
+			NPoFogNetBehavior::record(commandBuffer, netState, netResources, fogState, fogResources, frameIndex, gpuTimerState, gpuTimerResources);
+		}
+		NPoFogSceneBehavior::record_composite(commandBuffer, fogState, fogResources, frameIndex, gpuTimerState, gpuTimerResources);
+		NPoFogReplayBehavior::record_readback(commandBuffer, replayState, replayResources, fogState, fogResources, netState, netResources);
 		NPoFogCaptureBehavior::record_readback(commandBuffer, plan, captureState, captureResources, fogState, fogResources);
 
 		if (headless)
@@ -1452,6 +1465,8 @@ void NPoVulkanDeviceBehavior::recreate_swap_chains_for_resize(SPoVulkanDeviceRes
 			windowSettings.mSwapchain, windowState.mSwapchainSupportDetails, inOutState.mQueueFamilyIndices, extent, inOutState.mSurfaceFormat, inOutState.mDepthFormat, inOutState.mMsaaCount, inOutState.mMemoryProperties);
 		NPoFogSceneBehavior::resize(windowResources.mFogScene, windowState.mFogScene, windowSettings.mFogScene, inOutResources.mLogicalDevice,
 			inOutState.mMemoryProperties, windowResources.mCommandPool, inOutState.mGraphicsQueue, windowState.mSwapchain.mExtent);
+		NPoFogNetBehavior::resize(windowResources.mFogNet, windowState.mFogNet, inOutResources.mLogicalDevice, inOutState.mMemoryProperties,
+			windowState.mFogScene, windowResources.mFogScene);
 		windowState.mGui = NPoGuiBehavior::init(windowResources.mGui, windowSettings.mGui, inOutResources.mLogicalDevice,
 			extent.width, extent.height, pWindow, inOutState.mSurfaceFormat.format, VK_API_VERSION_1_4, inOutState.mInstance, 
 			inOutState.mPhysicalDevice, windowResources.mCommandPool, inOutState.mQueueFamilyIndices.graphicsFamily.value(), 
@@ -1515,6 +1530,11 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 	windowState.mFogScene = NPoFogSceneBehavior::init(windowResources.mFogScene, windowSettings.mFogScene, inOutResources.mLogicalDevice,
 		state.mMemoryProperties, inOutResources.mCache, windowResources.mCommandPool, state.mGraphicsQueue,
 		windowState.mSwapchain.mExtent, state.mMsaaCount, state.mSurfaceFormat.format, state.mDepthFormat, windowState.mSwapchain.mImageCount);
+	windowState.mFogNet = NPoFogNetBehavior::init(windowResources.mFogNet, windowSettings.mFogNet, inOutState.mGpuCaps, inOutResources.mLogicalDevice,
+		state.mMemoryProperties, inOutResources.mCache, windowResources.mCommandPool, state.mGraphicsQueue,
+		windowState.mFogScene, windowResources.mFogScene, windowSettings.mFogScene.mShaderDirectory);
+	windowState.mFogReplay = NPoFogReplayBehavior::init(windowResources.mFogReplay, inOutResources.mLogicalDevice, state.mMemoryProperties,
+		windowState.mFogScene, windowState.mFogNet);
 	windowState.mFogCapture = NPoFogCaptureBehavior::init(windowResources.mFogCapture, windowSettings.mFogCapture, inOutResources.mLogicalDevice,
 		state.mMemoryProperties, windowState.mFogScene);
 
@@ -1614,6 +1634,8 @@ void NPoVulkanDeviceBehavior::close_window(SPoVulkanDeviceResources &inOutResour
 
 	NPoGpuTimerBehavior::cleanup(windowResources.mGpuTimer, windowState.mGpuTimer, inOutResources.mLogicalDevice);
 	NPoFogCaptureBehavior::cleanup(windowResources.mFogCapture, windowState.mFogCapture, inOutResources.mLogicalDevice);
+	NPoFogReplayBehavior::cleanup(windowResources.mFogReplay, windowState.mFogReplay, inOutResources.mLogicalDevice);
+	NPoFogNetBehavior::cleanup(windowResources.mFogNet, windowState.mFogNet, inOutResources.mLogicalDevice);
 	NPoFogSceneBehavior::cleanup(windowResources.mFogScene, windowState.mFogScene, inOutResources.mLogicalDevice);
 	vkDestroyCommandPool(inOutResources.mLogicalDevice, windowResources.mCommandPool, nullptr);
 	vkDestroySurfaceKHR(inOutState.mInstance, windowResources.mSurface, nullptr);
@@ -1644,7 +1666,7 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 
 		// Headless capture: no swapchain acquire/present (and no ImGui) while capturing, so the capture
 		// cannot block on presentation (display idle / occluded window).
-		bool const headless = windowState.mFogCapture.mCaptureActive;
+		bool const headless = windowState.mFogCapture.mCaptureActive || windowState.mFogReplay.mActive;
 		uint32_t imageIndex = 0;
 		VkResult result = VK_SUCCESS;
 		if (!headless)
@@ -1689,7 +1711,14 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 		auto const nowClock = std::chrono::high_resolution_clock::now();
 		float const realDt = std::chrono::duration<float>(nowClock - sLastClock).count();
 		sLastClock = nowClock;
-		SPoFogFramePlan const plan = NPoFogCaptureBehavior::plan_frame(windowState.mFogCapture, windowSettings.mFogCapture, fogState, realDt);
+		SPoFogFramePlan plan = NPoFogCaptureBehavior::plan_frame(windowState.mFogCapture, windowSettings.mFogCapture, fogState, realDt);
+		if (NPoFogReplayBehavior::begin_frame(windowState.mFogReplay, windowResources.mFogReplay, fogState))
+		{
+			plan.mRenderScene = false;
+			plan.mReferenceSamples = 0;
+			plan.mResetReference = false;
+			plan.mAdvance = true;
+		}
 		float const simTime = plan.mSimTime;
 		uint64_t const simFrame = plan.mSimFrame;
 
@@ -1716,7 +1745,8 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 			windowResources.mGameObjects, windowState.mGameObjects,
 			windowState.mGpuTimer, windowResources.mGpuTimer,
 			fogState, windowResources.mFogScene, windowSettings.mFogScene, fogDrawItems,
-			plan, windowState.mFogCapture, windowResources.mFogCapture, headless);
+			plan, windowState.mFogCapture, windowResources.mFogCapture, headless, windowState.mFogNet, windowResources.mFogNet,
+			windowState.mFogReplay, windowResources.mFogReplay);
 		if (plan.mAdvance)
 		{
 			NPoFogSceneBehavior::end_frame(fogState);
@@ -1731,7 +1761,8 @@ void NPoVulkanDeviceBehavior::draw_window_frames(SPoVulkanDeviceResources &inOut
 			{
 				throw std::runtime_error("failed to submit headless capture command buffer!");
 			}
-			if (NPoFogCaptureBehavior::after_submit(windowState.mFogCapture, windowResources.mFogCapture, device, plan, fogState))
+			if (NPoFogCaptureBehavior::after_submit(windowState.mFogCapture, windowResources.mFogCapture, device, plan, fogState) ||
+				NPoFogReplayBehavior::after_submit(windowState.mFogReplay, windowResources.mFogReplay, device, fogState, windowState.mFogNet))
 			{
 				glfwSetWindowShouldClose(windowState.mpWindow, GLFW_TRUE);
 			}

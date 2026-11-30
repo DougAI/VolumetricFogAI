@@ -134,6 +134,12 @@ def export(net: M.FogUNet, out_prefix: Path) -> dict:
     out_prefix.parent.mkdir(parents=True, exist_ok=True)
     blob.astype("<f2").tofile(str(out_prefix) + ".bin")
     Path(str(out_prefix) + ".json").write_text(json.dumps(manifest, indent=1))
+    # flat text twin of the manifest for the C++ loader (PoFogNet.cpp): one layer per line
+    lines = ["# fog_unet_fp16_v1 total_halves=%d" % blob.size, "# name type cin cout cin_tiles cout_tiles dw_weight dw_bias pw_weight pw_bias (offsets in halves, -1 = none)"]
+    for l in layers:
+        lines.append(" ".join(str(v) for v in (l["name"], l["type"], l["cin"], l["cout"], l["cin_tiles"], l["cout_tiles"],
+                                                l.get("dw_weight", -1), l.get("dw_bias", -1), l["pw_weight"], l["pw_bias"])))
+    Path(str(out_prefix) + ".layers.txt").write_text("\n".join(lines) + "\n")
     return manifest
 
 
