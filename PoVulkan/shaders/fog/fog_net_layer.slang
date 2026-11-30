@@ -112,7 +112,7 @@ groupshared half sHead[64 * 16];               // head output tile
 
 groupshared half sA[PIXELS * MAXC];               // depthwise output = pointwise A operand, row = pixel, stride Cin
 groupshared vector<half, 4> sHalo[HALO * CHUNK4]; // resampled input for the 18 x 6 halo, 16 channels
-groupshared float4 sDw[(MAXC / 4) * 10];          // depthwise weights [c4][9] then biases [c4]
+groupshared vector<half, 4> sDw[(MAXC / 4) * 10]; // depthwise weights [c4][9] then biases [c4] (fp16 math, see step 2)
 #if USE_COOPMAT
 groupshared float sBias[16 * MAXC];               // pointwise bias replicated on 16 rows (accumulator init)
 typealias MatA = CoopMat<half, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.MatrixA>;
@@ -211,7 +211,7 @@ void csLayer(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         {
             uint base = i < cin4 * 9u ? pc.dwWeight + (i / 9u) * 36u + (i % 9u) : pc.dwBias + (i - cin4 * 9u) * 4u;
             uint stride = i < cin4 * 9u ? 9u : 1u;   // [C][9] layout: 4 consecutive channels are 9 halves apart
-            sDw[i] = float4(weights[base], weights[base + stride], weights[base + 2u * stride], weights[base + 3u * stride]);
+            sDw[i] = vector<half, 4>(weights[base], weights[base + stride], weights[base + 2u * stride], weights[base + 3u * stride]);
         }
     }
 #if USE_COOPMAT
@@ -257,13 +257,13 @@ void csLayer(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
                 uint q = i % CHUNK4;
                 uint c4 = chunk + q;
                 uint h0 = (pix / TILE_W) * HALO_W + pix % TILE_W;
-                float4 v = sDw[cin4 * 9u + c4];
+                // fp16 arithmetic (packed half2 FMAs, no conversions): 9 taps + bias, like the fp16 autocast conv
+                vector<half, 4> r = sDw[cin4 * 9u + c4];
                 [ForceUnroll]
                 for (uint k = 0; k < 9; ++k)
                 {
-                    v += sDw[c4 * 9u + k] * float4(sHalo[(h0 + (k / 3u) * HALO_W + k % 3u) * CHUNK4 + q]);
+                    r += sDw[c4 * 9u + k] * sHalo[(h0 + (k / 3u) * HALO_W + k % 3u) * CHUNK4 + q];
                 }
-                vector<half, 4> r = vector<half, 4>(v);
                 uint a = pix * cin + c4 * 4u;
                 sA[a] = r.x; sA[a + 1u] = r.y; sA[a + 2u] = r.z; sA[a + 3u] = r.w;
             }
