@@ -40,8 +40,17 @@
 #ifndef MAXC
 #define MAXC 64
 #endif
+// FUSE_TAIL=1: the "tail" pass = layer d1 + head (1x1, 16 -> 16) + KPCN reconstruction in one dispatch
+// (fog_net_tail_{coopmat,scalar}.cs.spv, MAXC = 32). d1's output and the head stay in groupshared; the head is
+// written to the head buffer only when FLAG_WRITE_HEAD is set (replay dumps). Extra bindings 4-9, see below.
+#ifndef FUSE_TAIL
+#define FUSE_TAIL 0
+#endif
 
 import fog_net_common;
+#if FUSE_TAIL
+import fog_common;
+#endif
 #if USE_COOPMAT
 using namespace linalg;
 #endif
@@ -53,7 +62,10 @@ struct LayerParams
     uint skipWp;
     uint cin, cout, cinTiles, coutTiles;
     uint dwWeight, dwBias, pwWeight, pwBias;   // offsets into the blob (halves)
-    uint flags;                                // bits 0-1 resample (0 same, 1 pool, 2 up), bit 2 depthwise, bit 3 LeakyReLU, bit 4 skip add
+    uint flags;                                // bits 0-1 resample (0 same, 1 pool, 2 up), bit 2 depthwise, bit 3 LeakyReLU, bit 4 skip add,
+                                               // bit 5 (tail) write the head buffer
+    uint headPwWeight, headPwBias;             // tail: head layer offsets into the blob (halves)
+    uint pad0, pad1;
 };
 [[vk::push_constant]] ConstantBuffer<LayerParams> pc;
 
@@ -84,6 +96,19 @@ static const uint CHUNK4 = 4;                 // depthwise channel chunk: 4 x 4 
 static const uint FLAG_DEPTHWISE = 4u;
 static const uint FLAG_ACTIVATION = 8u;
 static const uint FLAG_SKIP = 16u;
+static const uint FLAG_WRITE_HEAD = 32u;
+
+#if FUSE_TAIL
+// Tail-only bindings (KPCN, see fog_kpcn.slang): binding 1 (dst) is the head buffer.
+[[vk::binding(4, 0)]] RWStructuredBuffer<vector<half, 4>> netInput;   // X, disocclusion mask in channel 9
+[[vk::binding(5, 0)]] Sampler2D noisy;                                 // half-res 1-spp fog (point)
+[[vk::binding(6, 0)]] Sampler2D warpedHistory;                         // Pass 2 output (point)
+[[vk::binding(7, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> historyOut;
+[[vk::binding(8, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> hiddenOut;
+[[vk::binding(9, 0)]] ConstantBuffer<LightParams> light;
+groupshared half sD1[64 * 16];                 // d1 output tile, row = pixel, 16 channels
+groupshared half sHead[64 * 16];               // head output tile
+#endif
 
 groupshared half sA[PIXELS * MAXC];               // depthwise output = pointwise A operand, row = pixel, stride Cin
 groupshared vector<half, 4> sHalo[HALO * CHUNK4]; // resampled input for the 18 x 6 halo, 16 channels
@@ -119,6 +144,53 @@ vector<half, 4> fetch_input(int2 p, uint c4)
     uint2 s = mode == 2u ? uint2(p) / 2u : uint2(p);
     return src[nhwc4(s.x, s.y, c4, pc.srcWp, pc.cin)];
 }
+
+#if FUSE_TAIL
+// KPCN reconstruction for one half-res pixel, identical to fog_kpcn.slang (MODE_NEURAL) except that the head
+// comes from groupshared (row `pix` of sHead).
+float4 noisy_normalised(int2 p, float normalise)
+{
+    p = clamp(p, int2(0), int2(pc.dstW, pc.dstH) - 1);
+    float4 v = noisy.Load(int3(p, 0));
+    return float4(v.rgb * normalise, v.a);
+}
+
+void kpcn(int2 p, uint pix)
+{
+    if (p.x >= int(pc.dstW) || p.y >= int(pc.dstH))
+    {
+        return;
+    }
+    float normalise = RADIANCE_EXPOSURE / max(light.colorIntensity.a, 1e-6);
+    float mask = float(netInput[nhwc4(uint(p.x), uint(p.y), 2u, pc.dstWp, NET_CHANNELS)].y);   // channel 9
+    float4 history = warpedHistory.Load(int3(p, 0));
+    float h[16];
+    [ForceUnroll]
+    for (uint c = 0; c < 16; ++c)
+    {
+        h[c] = float(sHead[pix * 16u + c]);
+    }
+    float maxLogit = h[0];
+    [ForceUnroll]
+    for (uint k = 1; k < 9; ++k)
+    {
+        maxLogit = max(maxLogit, h[k]);
+    }
+    float weightSum = 0.0;
+    float4 filtered = float4(0.0);
+    [ForceUnroll]
+    for (uint k = 0; k < 9; ++k)
+    {
+        float w = exp(h[k] - maxLogit);
+        weightSum += w;
+        filtered += w * noisy_normalised(p + int2(int(k % 3u) - 1, int(k / 3u) - 1), normalise);
+    }
+    filtered /= weightSum;
+    float alpha = max(1.0 / (1.0 + exp(-h[9])), mask);
+    historyOut[p] = alpha * filtered + (1.0 - alpha) * history;
+    hiddenOut[p] = float4(tanh(h[10]), tanh(h[11]), tanh(h[12]), tanh(h[13]));
+}
+#endif
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -246,8 +318,37 @@ void csLayer(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         {
             result = result + MatH.Load<CoopMatMatrixLayout.RowMajor>(skipHalf, (y * pc.skipWp + uint(origin.x)) * cout + colTile * 16u, cout);
         }
+#if FUSE_TAIL
+        result.Store<CoopMatMatrixLayout.RowMajor>(sD1, row * 256u, 16u);   // d1: cout = 16, colTile = 0
+#else
         result.Store<CoopMatMatrixLayout.RowMajor>(dstHalf, (y * pc.dstWp + uint(origin.x)) * cout + colTile * 16u, cout);
+#endif
     }
+#if FUSE_TAIL
+    // ---- 4. head 1x1 (16 -> 16, bias, no activation) on the d1 tile
+    GroupMemoryBarrierWithGroupSync();   // sD1 complete, sBias free
+    for (uint i = t; i < 256u; i += PIXELS)
+    {
+        sBias[i] = float(weights[pc.headPwBias + (i & 15u)]);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint row = subgroupId; row < TILE_H; row += subgroups)
+    {
+        MatC acc = MatC.Load<CoopMatMatrixLayout.RowMajor>(sBias, 0, 16u);
+        MatA a = MatA.Load<CoopMatMatrixLayout.RowMajor>(sD1, row * 256u, 16u);
+        MatB b = MatB.Load<CoopMatMatrixLayout.RowMajor>(weights, pc.headPwWeight, 16u);
+        acc = coopMatMulAdd<float, false>(a, b, acc);
+        MatH h = MatH(acc);
+        h.Store<CoopMatMatrixLayout.RowMajor>(sHead, row * 256u, 16u);
+        uint y = uint(origin.y) + row;
+        if ((pc.flags & FLAG_WRITE_HEAD) != 0u && y < pc.dstH)
+        {
+            h.Store<CoopMatMatrixLayout.RowMajor>(dstHalf, (y * pc.dstWp + uint(origin.x)) * 16u, 16u);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    kpcn(origin + int2(int(t % TILE_W), int(t / TILE_W)), t);
+#endif
 #else
     // ---- 3. scalar 1x1 dot products, bias, LeakyReLU, skip add, store    (items: pixel x 4 output channels)
     for (uint i = t; i < PIXELS * cout4; i += PIXELS)
@@ -273,7 +374,50 @@ void csLayer(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         {
             v = float4(vector<half, 4>(v)) + float4(skip[nhwc4(uint(p.x), uint(p.y), co4, pc.skipWp, cout)]);
         }
+#if FUSE_TAIL
+        vector<half, 4> r = vector<half, 4>(v);     // d1: cout = 16
+        uint d = pix * 16u + co4 * 4u;
+        sD1[d] = r.x; sD1[d + 1u] = r.y; sD1[d + 2u] = r.z; sD1[d + 3u] = r.w;
+#else
         dst[nhwc4(uint(p.x), uint(p.y), co4, pc.dstWp, cout)] = vector<half, 4>(v);
+#endif
     }
+#if FUSE_TAIL
+    // ---- 4. head 1x1 (16 -> 16, bias, no activation) on the d1 tile
+    GroupMemoryBarrierWithGroupSync();   // sD1 complete, sW / sBias4 free
+    for (uint i = t; i < 64u; i += PIXELS)
+    {
+        uint ci = i >> 2u;
+        uint co = (i & 3u) * 4u;
+        uint b = pc.headPwWeight + ci * 16u + co;   // single 16x16 tile, row = cin
+        sW[i] = vector<half, 4>(weights[b], weights[b + 1u], weights[b + 2u], weights[b + 3u]);
+    }
+    for (uint i = t; i < 4u; i += PIXELS)
+    {
+        uint b = pc.headPwBias + i * 4u;
+        sBias4[i] = float4(weights[b], weights[b + 1u], weights[b + 2u], weights[b + 3u]);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint i = t; i < PIXELS * 4u; i += PIXELS)
+    {
+        uint pix = i >> 2u;
+        uint co4 = i & 3u;
+        float4 v = sBias4[co4];
+        for (uint ci = 0; ci < 16u; ++ci)
+        {
+            v += float(sD1[pix * 16u + ci]) * float4(sW[ci * 4u + co4]);
+        }
+        vector<half, 4> r = vector<half, 4>(v);
+        uint d = pix * 16u + co4 * 4u;
+        sHead[d] = r.x; sHead[d + 1u] = r.y; sHead[d + 2u] = r.z; sHead[d + 3u] = r.w;
+        int2 p = origin + int2(int(pix % TILE_W), int(pix / TILE_W));
+        if ((pc.flags & FLAG_WRITE_HEAD) != 0u && p.y < int(pc.dstH))
+        {
+            dst[nhwc4(uint(p.x), uint(p.y), co4, pc.dstWp, 16u)] = r;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    kpcn(origin + int2(int(t % TILE_W), int(t / TILE_W)), t);
+#endif
 #endif
 }

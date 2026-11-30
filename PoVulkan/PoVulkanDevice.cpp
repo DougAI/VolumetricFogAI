@@ -1536,6 +1536,7 @@ void NPoVulkanDeviceBehavior::add_window(SPoVulkanDeviceResources &inOutResource
 		windowState.mFogScene, windowResources.mFogScene, windowSettings.mFogScene.mShaderDirectory);
 	windowState.mFogReplay = NPoFogReplayBehavior::init(windowResources.mFogReplay, inOutResources.mLogicalDevice, state.mMemoryProperties,
 		windowState.mFogScene, windowState.mFogNet);
+	windowState.mFogNet.mWriteHead = windowState.mFogReplay.mActive;   // the replay dumps the head tensor
 	windowState.mFogCapture = NPoFogCaptureBehavior::init(windowResources.mFogCapture, windowSettings.mFogCapture, inOutResources.mLogicalDevice,
 		state.mMemoryProperties, windowState.mFogScene);
 

@@ -27,6 +27,10 @@ for %%C in (16 32 64) do (
 	"%SLANGC%" fog_net_layer.slang -entry csLayer -stage compute -target spirv -profile spirv_1_6 -O2 -matrix-layout-column-major -capability spvCooperativeMatrixKHR -DUSE_COOPMAT=1 -DMAXC=%%C -o fog_net_layer_coopmat_c%%C.cs.spv || goto :fail
 	if exist "%VULKAN_SDK%\Bin\spirv-val.exe" "%VULKAN_SDK%\Bin\spirv-val.exe" --target-env vulkan1.3 fog_net_layer_coopmat_c%%C.cs.spv || goto :fail
 )
+rem fused tail: layer d1 + head + KPCN reconstruction in one dispatch
+"%SLANGC%" fog_net_layer.slang -entry csLayer -stage compute %FLAGS% -DUSE_COOPMAT=0 -DMAXC=32 -DFUSE_TAIL=1 -o fog_net_tail_scalar.cs.spv || goto :fail
+"%SLANGC%" fog_net_layer.slang -entry csLayer -stage compute -target spirv -profile spirv_1_6 -O2 -matrix-layout-column-major -capability spvCooperativeMatrixKHR -DUSE_COOPMAT=1 -DMAXC=32 -DFUSE_TAIL=1 -o fog_net_tail_coopmat.cs.spv || goto :fail
+if exist "%VULKAN_SDK%\Bin\spirv-val.exe" "%VULKAN_SDK%\Bin\spirv-val.exe" --target-env vulkan1.3 fog_net_tail_coopmat.cs.spv || goto :fail
 
 
 popd

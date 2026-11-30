@@ -288,6 +288,21 @@ namespace NPoFogNetPrivate
 					write_buffer(kset, 6, uniform, &lightUbo),
 				};
 				vkUpdateDescriptorSets(device, static_cast<uint32_t>(kwrites.size()), kwrites.data(), 0, nullptr);
+
+				// fused tail: layer d1 (src d2, skip e1) -> head -> KPCN
+				VkDescriptorSet tset = inOutResources.mTailSets[slot * 2 + parity];
+				VkDescriptorBufferInfo d2 = buffer(NetD2);
+				VkDescriptorBufferInfo e1 = buffer(NetE1);
+				VkDescriptorBufferInfo weights{ inOutResources.mWeights, 0, VK_WHOLE_SIZE };
+				std::array<VkWriteDescriptorSet, 10> twrites = {
+					write_buffer(tset, 0, storageBuffer, &d2), write_buffer(tset, 1, storageBuffer, &head),
+					write_buffer(tset, 2, storageBuffer, &e1), write_buffer(tset, 3, storageBuffer, &weights),
+					write_buffer(tset, 4, storageBuffer, &x),
+					write_image(tset, 5, sampled, &noisy), write_image(tset, 6, sampled, &warpedRead),
+					write_image(tset, 7, storageImage, &historyOut), write_image(tset, 8, storageImage, &hiddenOut),
+					write_buffer(tset, 9, uniform, &lightUbo),
+				};
+				vkUpdateDescriptorSets(device, static_cast<uint32_t>(twrites.size()), twrites.data(), 0, nullptr);
 			}
 		}
 
@@ -313,6 +328,7 @@ namespace NPoFogNetPrivate
 		uint32_t mSrcW, mSrcH, mSrcWp, mDstW, mDstH, mDstWp, mSkipWp;
 		uint32_t mCin, mCout, mCinTiles, mCoutTiles;
 		uint32_t mDwWeight, mDwBias, mPwWeight, mPwBias, mFlags;
+		uint32_t mHeadPwWeight, mHeadPwBias, mPad0, mPad1;   // fused tail only
 	};
 	struct SKpcnPush { uint32_t mWidth, mHeight, mPaddedWidth, mMode; float mBaselineAlpha, mPad0, mPad1, mPad2; };
 }
@@ -377,8 +393,14 @@ SPoFogNetState NPoFogNetBehavior::init(SPoFogNetResources &outResources, SPoFogN
 	outResources.mReprojectLayout = create_pipeline_layout(device, outResources.mReprojectSetLayout, sizeof(SReprojectPush));
 	outResources.mLayerLayout = create_pipeline_layout(device, outResources.mLayerSetLayout, sizeof(SLayerPush));
 	outResources.mKpcnLayout = create_pipeline_layout(device, outResources.mKpcnSetLayout, sizeof(SKpcnPush));
+	outResources.mTailSetLayout = create_set_layout(device, { storageBuffer, storageBuffer, storageBuffer, storageBuffer, storageBuffer,
+		sampled, sampled, storageImage, storageImage, uniform });
+	outResources.mTailLayout = create_pipeline_layout(device, outResources.mTailSetLayout, sizeof(SLayerPush));
 	std::string const dir = pShaderDirectory;
 	state.mUseCoopMat = caps.mHasCoopMat16x16x16 && caps.mHasMemoryModel && get_env("PO_FOG_SCALAR").empty();
+	state.mFusedTail = get_env("PO_FOG_UNFUSED").empty();
+	outResources.mTailPipeline = create_compute_pipeline(device, cache, outResources.mTailLayout,
+		dir + (state.mUseCoopMat ? "fog_net_tail_coopmat.cs.spv" : "fog_net_tail_scalar.cs.spv"));
 	outResources.mReprojectPipeline = create_compute_pipeline(device, cache, outResources.mReprojectLayout, dir + "fog_reproject.cs.spv");
 	for (int v = 0; v < 3; ++v)
 	{
@@ -390,14 +412,14 @@ SPoFogNetState NPoFogNetBehavior::init(SPoFogNetResources &outResources, SPoFogN
 	// descriptor sets
 	uint32_t const pairSets = state.mFramesInFlight * 2;
 	uint32_t const layerSets = static_cast<uint32_t>(state.mLayers.size());
-	std::array<VkDescriptorPoolSize, 4> sizes = { {
-		{ sampled, pairSets * (6 + 2) },
-		{ storageImage, pairSets * (2 + 2) },
-		{ storageBuffer, pairSets * (1 + 2) + layerSets * 4 },
-		{ uniform, pairSets * (2 + 1) },
+	std::array<VkDescriptorPoolSize, 4> sizes = { {     // per pair: reprojection + KPCN + fused tail
+		{ sampled, pairSets * (6 + 2 + 2) },
+		{ storageImage, pairSets * (2 + 2 + 2) },
+		{ storageBuffer, pairSets * (1 + 2 + 5) + layerSets * 4 },
+		{ uniform, pairSets * (2 + 1 + 1) },
 	} };
 	VkDescriptorPoolCreateInfo poolInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-	poolInfo.maxSets = pairSets * 2 + layerSets;
+	poolInfo.maxSets = pairSets * 3 + layerSets;
 	poolInfo.poolSizeCount = static_cast<uint32_t>(sizes.size());
 	poolInfo.pPoolSizes = sizes.data();
 	if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &outResources.mPool) != VK_SUCCESS)
@@ -420,10 +442,12 @@ SPoFogNetState NPoFogNetBehavior::init(SPoFogNetResources &outResources, SPoFogN
 	allocate(outResources.mReprojectSetLayout, pairSets, outResources.mReprojectSets);
 	allocate(outResources.mKpcnSetLayout, pairSets, outResources.mKpcnSets);
 	allocate(outResources.mLayerSetLayout, layerSets, outResources.mLayerSets);
+	allocate(outResources.mTailSetLayout, pairSets, outResources.mTailSets);
 	write_sets(outResources, state, device, fogState, fogResources);
 
 	state.mLoaded = true;
-	state.mStatus = std::string(state.mUseCoopMat ? "cooperative-matrix" : "scalar fp16") + " path, weights " + prefix + ".bin";
+	state.mStatus = std::string(state.mUseCoopMat ? "cooperative-matrix" : "scalar fp16") + " path"
+		+ (state.mFusedTail ? " (fused d1+head+kpcn)" : " (unfused)") + ", weights " + prefix + ".bin";
 	std::printf("[FogNet] %s (%zu bytes), network input %ux%u (padded %u)\n", state.mStatus.c_str(), blob.size(),
 		state.mLevelExtent[0].width, state.mLevelExtent[0].height, state.mLevelPaddedWidth[0]);
 	std::fflush(stdout);
@@ -450,16 +474,17 @@ void NPoFogNetBehavior::cleanup(SPoFogNetResources &inOutResources, SPoFogNetSta
 	destroy_buffers(inOutResources, device);
 	if (inOutResources.mWeights) vkDestroyBuffer(device, inOutResources.mWeights, nullptr);
 	if (inOutResources.mWeightsMemory) vkFreeMemory(device, inOutResources.mWeightsMemory, nullptr);
-	for (VkPipeline p : { inOutResources.mReprojectPipeline, inOutResources.mLayerPipelines[0], inOutResources.mLayerPipelines[1], inOutResources.mLayerPipelines[2], inOutResources.mKpcnPipeline })
+	for (VkPipeline p : { inOutResources.mReprojectPipeline, inOutResources.mLayerPipelines[0], inOutResources.mLayerPipelines[1], inOutResources.mLayerPipelines[2],
+		inOutResources.mKpcnPipeline, inOutResources.mTailPipeline })
 	{
 		if (p) vkDestroyPipeline(device, p, nullptr);
 	}
-	for (VkPipelineLayout l : { inOutResources.mReprojectLayout, inOutResources.mLayerLayout, inOutResources.mKpcnLayout })
+	for (VkPipelineLayout l : { inOutResources.mReprojectLayout, inOutResources.mLayerLayout, inOutResources.mKpcnLayout, inOutResources.mTailLayout })
 	{
 		if (l) vkDestroyPipelineLayout(device, l, nullptr);
 	}
 	if (inOutResources.mPool) vkDestroyDescriptorPool(device, inOutResources.mPool, nullptr);
-	for (VkDescriptorSetLayout l : { inOutResources.mReprojectSetLayout, inOutResources.mLayerSetLayout, inOutResources.mKpcnSetLayout })
+	for (VkDescriptorSetLayout l : { inOutResources.mReprojectSetLayout, inOutResources.mLayerSetLayout, inOutResources.mKpcnSetLayout, inOutResources.mTailSetLayout })
 	{
 		if (l) vkDestroyDescriptorSetLayout(device, l, nullptr);
 	}
@@ -503,10 +528,14 @@ void NPoFogNetBehavior::record(VkCommandBuffer cmd, SPoFogNetState &inOutState, 
 	compute_barrier(cmd);
 	NPoGpuTimerBehavior::end_scope(timerState, timerResources, cmd, scope);
 
-	// ---- Pass 3: U-Net, one dispatch per layer
+	// ---- Pass 3: U-Net, one dispatch per layer; with the fused tail, d1 + head + KPCN are the last dispatch
+	bool const fused = neural && inOutState.mFusedTail;
 	if (neural)
 	{
 		scope = NPoGpuTimerBehavior::begin_scope(timerState, timerResources, cmd, inOutState.mUseCoopMat ? "fog net (coopmat)" : "fog net (scalar)");
+		// 64 output pixels per workgroup: 16 x 4 for cooperative matrices (one 16-pixel row = one row tile), 8 x 8 scalar
+		uint32_t const tileW = inOutState.mUseCoopMat ? 16u : 8u;
+		size_t const tail = 5;   // d1; the head (6) follows
 		for (size_t i = 0; i < inOutState.mLayers.size(); ++i)
 		{
 			SPoFogNetLayer const &layer = inOutState.mLayers[i];
@@ -522,19 +551,40 @@ void NPoFogNetBehavior::record(VkCommandBuffer cmd, SPoFogNetState &inOutState, 
 			push.mDwWeight = static_cast<uint32_t>(std::max(layer.mDwWeight, 0)); push.mDwBias = static_cast<uint32_t>(std::max(layer.mDwBias, 0));
 			push.mPwWeight = static_cast<uint32_t>(layer.mPwWeight); push.mPwBias = static_cast<uint32_t>(layer.mPwBias);
 			push.mFlags = layer.mResample | (layer.mDwWeight >= 0 ? 4u : 0u) | (layer.mActivation ? 8u : 0u) | (layer.mSkip >= 0 ? 16u : 0u);
+			bool const isTail = fused && i == tail;
 			static char const *sLayerScopes[] = { "  net e1", "  net e2", "  net e3", "  net d3", "  net d2", "  net d1", "  net head" };
-			int const layerScope = inOutState.mPerLayerTimers ? NPoGpuTimerBehavior::begin_scope(timerState, timerResources, cmd, sLayerScopes[i % 7]) : -1;
-			uint32_t const maxChannels = std::max(layer.mCin, layer.mCout);
-			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mLayerPipelines[maxChannels <= 16 ? 0 : (maxChannels <= 32 ? 1 : 2)]);
-			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mLayerLayout, 0, 1, &resources.mLayerSets[i], 0, nullptr);
-			vkCmdPushConstants(cmd, resources.mLayerLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-			// 64 output pixels per workgroup: 16 x 4 for cooperative matrices (one 16-pixel row = one row tile), 8 x 8 scalar
-			uint32_t const tileW = inOutState.mUseCoopMat ? 16u : 8u;
+			int const layerScope = inOutState.mPerLayerTimers
+				? NPoGpuTimerBehavior::begin_scope(timerState, timerResources, cmd, isTail ? "  net d1+head+kpcn" : sLayerScopes[i % 7]) : -1;
+			if (isTail)
+			{
+				SPoFogNetLayer const &head = inOutState.mLayers[tail + 1];
+				push.mHeadPwWeight = static_cast<uint32_t>(head.mPwWeight);
+				push.mHeadPwBias = static_cast<uint32_t>(head.mPwBias);
+				push.mFlags |= inOutState.mWriteHead ? 32u : 0u;
+				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mTailPipeline);
+				vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mTailLayout, 0, 1, &resources.mTailSets[setIndex], 0, nullptr);
+				vkCmdPushConstants(cmd, resources.mTailLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+			}
+			else
+			{
+				uint32_t const maxChannels = std::max(layer.mCin, layer.mCout);
+				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mLayerPipelines[maxChannels <= 16 ? 0 : (maxChannels <= 32 ? 1 : 2)]);
+				vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mLayerLayout, 0, 1, &resources.mLayerSets[i], 0, nullptr);
+				vkCmdPushConstants(cmd, resources.mLayerLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+			}
 			vkCmdDispatch(cmd, groups(dstExtent.width, tileW), groups(dstExtent.height, 64u / tileW), 1);
 			compute_barrier(cmd);
 			NPoGpuTimerBehavior::end_scope(timerState, timerResources, cmd, layerScope);
+			if (isTail)
+			{
+				break;   // head and KPCN ran inside the tail
+			}
 		}
 		NPoGpuTimerBehavior::end_scope(timerState, timerResources, cmd, scope);
+	}
+	if (fused)
+	{
+		return;
 	}
 
 	// ---- KPCN apply + temporal blend (or the fixed-alpha baseline)

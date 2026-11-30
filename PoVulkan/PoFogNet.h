@@ -4,8 +4,10 @@
 *
 *	Per frame, after the 1-spp fog pass and before the composite (all compute, half resolution):
 *	  reproject   fog_reproject.slang  -> warped history, current half-res depth, network input X (16 ch)
-*	  e1 .. head  fog_net_layer.slang  -> one dispatch per layer (7), NHWC half feature buffers
-*	  kpcn        fog_kpcn.slang       -> history[cur] (denoised, half res), hidden[cur]
+*	  e1 .. d2    fog_net_layer.slang  -> one dispatch per layer, NHWC half feature buffers
+*	  tail        fog_net_layer.slang (FUSE_TAIL) -> layer d1 + head + KPCN in one dispatch: history[cur]
+*	              (denoised, half res), hidden[cur]. PO_FOG_UNFUSED=1 instead runs d1 and head as layers and
+*	              then fog_kpcn.slang.
 *	The composite then bilateral-upsamples history[cur] to full resolution (PoFogScene).
 *	The temporal-accumulation baseline runs reproject + kpcn (MODE_TEMPORAL) without the network.
 *
@@ -65,6 +67,8 @@ struct SPoFogNetState
 	int mLastMode = -1;
 	float mBaselineAlpha = 0.1f;
 	bool mPerLayerTimers = false;          // PO_FOG_LAYER_TIMERS=1: one GPU timer scope per layer
+	bool mFusedTail = true;                // d1 + head + KPCN in one dispatch (PO_FOG_UNFUSED=1 runs them separately)
+	bool mWriteHead = false;               // fused tail: also store the head tensor (replay dumps it)
 };
 
 struct SPoFogNetResources
@@ -88,6 +92,11 @@ struct SPoFogNetResources
 	std::vector<VkDescriptorSet> mReprojectSets; // [slot * 2 + parity]
 	std::vector<VkDescriptorSet> mLayerSets;     // [layer]
 	std::vector<VkDescriptorSet> mKpcnSets;      // [slot * 2 + parity]
+	// fused tail (layer d1 + head + KPCN): the layer bindings + X, noisy, warped history, history/hidden out, light
+	VkDescriptorSetLayout mTailSetLayout = VK_NULL_HANDLE;
+	VkPipelineLayout mTailLayout = VK_NULL_HANDLE;
+	VkPipeline mTailPipeline = VK_NULL_HANDLE;
+	std::vector<VkDescriptorSet> mTailSets;      // [slot * 2 + parity]
 };
 
 namespace NPoFogNetBehavior
