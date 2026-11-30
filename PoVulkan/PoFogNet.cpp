@@ -322,6 +322,8 @@ namespace NPoFogNetPrivate
 		}
 	}
 
+	constexpr uint32_t gk_coop_tile_h = 8;
+
 	struct SReprojectPush { uint32_t mHistoryValid, mPaddedWidth, mPad0, mPad1; };
 	struct SLayerPush
 	{
@@ -535,6 +537,7 @@ void NPoFogNetBehavior::record(VkCommandBuffer cmd, SPoFogNetState &inOutState, 
 		scope = NPoGpuTimerBehavior::begin_scope(timerState, timerResources, cmd, inOutState.mUseCoopMat ? "fog net (coopmat)" : "fog net (scalar)");
 		// 64 output pixels per workgroup: 16 x 4 for cooperative matrices (one 16-pixel row = one row tile), 8 x 8 scalar
 		uint32_t const tileW = inOutState.mUseCoopMat ? 16u : 8u;
+		uint32_t const tileH = inOutState.mUseCoopMat ? gk_coop_tile_h : 8u;   // must match COOP_TILE_H in fog_net_layer.slang
 		size_t const tail = 5;   // d1; the head (6) follows
 		for (size_t i = 0; i < inOutState.mLayers.size(); ++i)
 		{
@@ -572,7 +575,7 @@ void NPoFogNetBehavior::record(VkCommandBuffer cmd, SPoFogNetState &inOutState, 
 				vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resources.mLayerLayout, 0, 1, &resources.mLayerSets[i], 0, nullptr);
 				vkCmdPushConstants(cmd, resources.mLayerLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
 			}
-			vkCmdDispatch(cmd, groups(dstExtent.width, tileW), groups(dstExtent.height, 64u / tileW), 1);
+			vkCmdDispatch(cmd, groups(dstExtent.width, tileW), groups(dstExtent.height, tileH), 1);
 			compute_barrier(cmd);
 			NPoGpuTimerBehavior::end_scope(timerState, timerResources, cmd, layerScope);
 			if (isTail)

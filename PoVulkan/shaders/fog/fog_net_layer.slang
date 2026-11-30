@@ -81,13 +81,18 @@ struct LayerParams
 #endif
 
 #if USE_COOPMAT
-static const uint TILE_W = 16;                // a tile row = one 16-pixel matrix row block
-static const uint TILE_H = 4;
-#else
-static const uint TILE_W = 8;                 // the scalar path has no row constraint; 8 x 8 has the smaller halo
-static const uint TILE_H = 8;
+#ifndef COOP_TILE_H
+#define COOP_TILE_H 8
 #endif
-static const uint PIXELS = TILE_W * TILE_H;   // 64 = one thread per pixel
+#define TILE_W_ 16                            // a tile row = one 16-pixel matrix row block
+#define TILE_H_ COOP_TILE_H
+#else
+#define TILE_W_ 8                             // the scalar path has no row constraint; 8 x 8 has the smaller halo
+#define TILE_H_ 8
+#endif
+static const uint TILE_W = TILE_W_;
+static const uint TILE_H = TILE_H_;
+static const uint PIXELS = TILE_W * TILE_H;   // one thread per pixel
 static const uint HALO_W = TILE_W + 2;
 static const uint HALO_H = TILE_H + 2;
 static const uint HALO = HALO_W * HALO_H;     // 108
@@ -106,8 +111,8 @@ static const uint FLAG_WRITE_HEAD = 32u;
 [[vk::binding(7, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> historyOut;
 [[vk::binding(8, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> hiddenOut;
 [[vk::binding(9, 0)]] ConstantBuffer<LightParams> light;
-groupshared half sD1[64 * 16];                 // d1 output tile, row = pixel, 16 channels
-groupshared half sHead[64 * 16];               // head output tile
+groupshared half sD1[PIXELS * 16];                 // d1 output tile, row = pixel, 16 channels
+groupshared half sHead[PIXELS * 16];               // head output tile
 #endif
 
 groupshared half sA[PIXELS * MAXC];               // depthwise output = pointwise A operand, row = pixel, stride Cin
@@ -193,7 +198,7 @@ void kpcn(int2 p, uint pix)
 #endif
 
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(TILE_W_ * TILE_H_, 1, 1)]
 void csLayer(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
     uint t = threadId.x;

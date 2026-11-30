@@ -95,8 +95,9 @@ unpacks the same tiles into a groupshared `[Cin][Cout]` matrix.
 
 ## Layer dispatch (`fog_net_layer.slang`)
 
-* Each dispatch is 64 output pixels per 64-thread workgroup at the destination level:
-  * Cooperative-matrix path: 16 × 4 pixels, `(ceil(W/16), ceil(H/4), 1)` groups. Each tile row is 16 consecutive
+* Each workgroup has one thread per output pixel at the destination level:
+  * Cooperative-matrix path: 16 × 8 pixels (128 threads, `COOP_TILE_H` = host `gk_coop_tile_h`),
+    `(ceil(W/16), ceil(H/8), 1)` groups. Each tile row is 16 consecutive
     pixels, so a 16-pixel × 16-channel block of an NHWC tensor is one row-major matrix with stride C. The epilogue
     runs on the accumulator: it starts from the bias, applies LeakyReLU per element, converts to fp16, adds the
     skip tile and stores the tile straight to the destination buffer.
@@ -104,6 +105,10 @@ unpacks the same tiles into a groupshared `[Cin][Cout]` matrix.
   * Padding columns (`W ≤ x < Wp`) are computed and written like real pixels and never read. Rows `y ≥ H` are skipped.
 * The depthwise input (pooled, upsampled or same-resolution) is staged once per tile in groupshared memory for
   the 1-pixel halo, 16 channels at a time. Each source texel is resampled once per tile, not once per tap.
+  The 9 taps + bias accumulate in fp16 (packed half FMAs); the pointwise accumulator is fp32.
+* Fused tail (`FUSE_TAIL=1`, `fog_net_tail_*.cs.spv`): layer d1, the head (1 × 1, 16 → 16) and the KPCN
+  reconstruction run in one dispatch at d1's tiling. d1's output and the head stay in groupshared. The head
+  buffer is written only for replay dumps. `PO_FOG_UNFUSED=1` runs d1, head and `fog_kpcn.slang` separately.
 * `y = LeakyReLU_0.1(pointwise(depthwise3x3(resample(src)) + dwBias) + pwBias) [+ skip]`.
   * Depthwise padding is clamp-to-edge on the resampled tensor, equivalent to PyTorch `padding_mode="replicate"`.
   * The skip is added after the activation, matching `model.py`.
